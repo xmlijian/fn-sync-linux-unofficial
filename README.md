@@ -19,33 +19,29 @@
 - **托盘与状态面板**：传输进度、暂停/继续、日志查看；
 - **多架构**：amd64 与 aarch64；信创版覆盖麒麟 V10 SP1、UOS 20 专业版。
 
-## 两个交付版本
+## 选择哪个版本
 
-同一份业务代码（NAS 连接、同步引擎、按需同步 FUSE、日志与设置界面）分别编译在两个
-框架变体上，二者功能一致，差别集中在框架与平台集成层：
+两个版本功能完全一致（共用同一份业务代码），差别只在运行框架和平台集成：
 
-| 目录 | 版本 | 运行框架 | WebKit / libsoup | glibc 基线 | 目标系统 |
-|---|---|---|---|---|---|
-| `fn-sync-linux-generic/` | 通用版 | Tauri 2.x | webkit2gtk-**4.1** / soup3 | 2.34 | Ubuntu 22.04+ / Debian 12+、Fedora 35+ |
-| `fn-sync-linux-xinchuang/` | 信创版 | Tauri 1.6 | webkit2gtk-**4.0** / soup2 | 2.28 | 麒麟 V10 SP1、UOS 20 专业版（x86_64 / aarch64） |
+| 你的系统 | 用哪个版本 |
+|---|---|
+| Ubuntu 22.04+、Debian 12+ 等现代发行版 | **通用版** |
+| 麒麟 V10 SP1、UOS 20 专业版（x86_64 / aarch64） | **信创版** |
 
-**为什么必须分成两个版本**：核心差异在 Tauri 版本，而 Tauri 版本又由系统的 WebKit
-运行库决定。Tauri 2 只能运行在 webkit2gtk-4.1（libsoup3）之上；麒麟 V10 SP1、UOS 20
-等国产化系统的软件源里只有 webkit2gtk-4.0（libsoup2），且 glibc 普遍停留在 2.28–2.31，
-无法使用 Tauri 2，必须退回 Tauri 1.6 才能运行。
-
-这也带来其它差异：
-
-| 层 | 通用版（Tauri 2） | 信创版（Tauri 1.6） |
+| | 通用版 | 信创版 |
 |---|---|---|
-| 系统托盘 | `TrayIconBuilder` | `SystemTray`（v1 内置） |
-| 插件机制 | `tauri-plugin-dialog/shell/opener/autostart/os` | v1 内置 dialog/shell + `official-ui/tauri1-shim.js` 桥接 |
-| 权限模型 | `capabilities/*.json` | `allowlist`（window/dialog/shell） |
-| 文件管理器集成 | Nautilus 角标与右键菜单 | Peony（麒麟）/ DDE（UOS）角标与右键菜单 |
-| 构建方式 | 在 ubuntu:22.04 容器中构建（glibc 2.34 基线） | 在 glibc 2.28 容器（debian:buster）中构建，保证目标机可运行 |
+| 目录 | `fn-sync-linux-generic/` | `fn-sync-linux-xinchuang/` |
+| 运行框架 | Tauri 2.x | Tauri 1.6 |
+| WebKit / libsoup | webkit2gtk-**4.1** / soup3 | webkit2gtk-**4.0** / soup2 |
+| glibc 基线 | 2.34 | 2.28 |
+| 文件管理器集成 | Nautilus | Peony（麒麟）/ DDE（UOS） |
+| 构建环境 | ubuntu:22.04 容器 | debian:buster 容器 |
 
-选型原则：新系统一律用**通用版**；麒麟 / UOS 等国产化系统用**信创版**。
-各版本的详细设计、构建依赖与验证记录见对应目录下的 `README.md`。
+**为什么分两个版本**：Tauri 能用的版本取决于系统的 WebKit 运行库。Tauri 2 只能跑在
+webkit2gtk-4.1（libsoup3）之上；麒麟 V10 SP1、UOS 20 的软件源里只有 webkit2gtk-4.0
+（libsoup2），且 glibc 停在 2.28–2.31，因此这些系统必须用退回 Tauri 1.6 的信创版。
+
+两个版本的框架胶水差异（托盘、插件、权限模型）见各目录下的 `README.md`。
 
 ## 下载
 
@@ -96,12 +92,11 @@ chmod +x <便携版文件>
 | 麒麟 V10 SP1 | 麒麟 990 | aarch64 | deb 安装、wayland 会话显示、按需同步 |
 | UOS 20 专业版 | 未记录 | x86_64 | deb 安装、DDE 文件管理器集成、按需同步 |
 
-通用版：两个架构都在 ubuntu:22.04 容器中构建，glibc 符号上限 2.34，
-因此 amd64 / aarch64 均可运行于 Ubuntu 22.04+ / Debian 12+；
-Ubuntu 26.04（x86_64）完成 deb / 便携版构建与运行验证，arm64 真机验证待补。
+通用版：Ubuntu 26.04（x86_64）完成 deb / 便携版构建与运行验证；
+aarch64 产物在 Ubuntu 22.04 环境构建（glibc 符号上限 2.34），真机验证待补。
 
-> Tauri 2 要求 `libwebkit2gtk-4.1-0 >= 2.41.90`。Ubuntu 22.04 初始源里的 4.1 只有
-> 2.36，安装前请先 `sudo apt update`，让它从 jammy-updates 升级到 2.50.4 再装本包；
+> 安装通用版前请先 `sudo apt update`：Ubuntu 22.04 初始源里的 webkit2gtk-4.1 是 2.36，
+> 低于 Tauri 2 要求的 2.41.90，升级到 jammy-updates（当前 2.50.4）才满足依赖。
 > Debian 12 及更新的发行版默认即满足。
 
 其它架构（如龙芯 loongarch64）尚未构建和验证。
@@ -146,7 +141,8 @@ cd fn-sync-linux-xinchuang
 2. `src-tauri/src/tasks/ondemand/mod.rs` — 死挂载回收、多实例保护、挂载前空目录兜底；
 3. `official-ui` CSS 字体栈与字号（跟随系统字体）。
 
-构建产物、`target/`、`node_modules/`、`artifacts/` 中的二进制不进 git。
+构建输出放在 `~/fn-sync-build/`，不会进入仓库；`target/`、`node_modules/`、
+`artifacts/` 中的二进制也一律不进 git。
 
 ## 已知限制
 

@@ -2,10 +2,9 @@
 
 逆向自 fn-sync 0.2.3 Windows/macOS 客户端的 Linux 实现。
 
-> **这是通用版**：Tauri 2 + webkit2gtk-4.1，面向 Ubuntu 22.04+/24.04+、Debian 12+、
-> Fedora 38+ 等较新发行版。麒麟 V10 SP1 / UOS 20（只有 webkit2gtk-4.0）请使用
-> 同级的 `fn-sync-linux-xinchuang/`（信创版，Tauri 1）。两个版本的差异与同步约定
-> 见仓库顶层 `README.md`。
+> **这是通用版**：Tauri 2 + webkit2gtk-4.1，面向 Ubuntu 22.04+、Debian 12+ 等现代发行版。
+> 麒麟 V10 SP1 / UOS 20（只有 webkit2gtk-4.0）请使用同级的 `fn-sync-linux-xinchuang/`
+>（信创版，Tauri 1）。两个版本的差异与同步约定见仓库顶层 `README.md`。
 
 ## 构建
 
