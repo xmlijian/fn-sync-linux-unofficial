@@ -26,7 +26,7 @@
 
 | 目录 | 版本 | 运行框架 | WebKit / libsoup | glibc 基线 | 目标系统 |
 |---|---|---|---|---|---|
-| `fn-sync-linux-generic/` | 通用版 | Tauri 2.x | webkit2gtk-**4.1** / soup3 | amd64 ≥ 2.39，arm64 ≥ 2.34 | Ubuntu 24.04+（amd64）/ 22.04+（arm64）、Debian 13+、Fedora 40+ |
+| `fn-sync-linux-generic/` | 通用版 | Tauri 2.x | webkit2gtk-**4.1** / soup3 | 2.34 | Ubuntu 22.04+ / Debian 12+、Fedora 35+ |
 | `fn-sync-linux-xinchuang/` | 信创版 | Tauri 1.6 | webkit2gtk-**4.0** / soup2 | 2.28 | 麒麟 V10 SP1、UOS 20 专业版（x86_64 / aarch64） |
 
 **为什么必须分成两个版本**：核心差异在 Tauri 版本，而 Tauri 版本又由系统的 WebKit
@@ -42,7 +42,7 @@
 | 插件机制 | `tauri-plugin-dialog/shell/opener/autostart/os` | v1 内置 dialog/shell + `official-ui/tauri1-shim.js` 桥接 |
 | 权限模型 | `capabilities/*.json` | `allowlist`（window/dialog/shell） |
 | 文件管理器集成 | Nautilus 角标与右键菜单 | Peony（麒麟）/ DDE（UOS）角标与右键菜单 |
-| 构建方式 | 本机直接构建 | 在 glibc 2.28 容器（debian:buster）中构建，保证目标机可运行 |
+| 构建方式 | 在 ubuntu:22.04 容器中构建（glibc 2.34 基线） | 在 glibc 2.28 容器（debian:buster）中构建，保证目标机可运行 |
 
 选型原则：新系统一律用**通用版**；麒麟 / UOS 等国产化系统用**信创版**。
 各版本的详细设计、构建依赖与验证记录见对应目录下的 `README.md`。
@@ -54,14 +54,14 @@
 
 | 版本 | 系统 | 文件 |
 |---|---|---|
-| 通用版 | Ubuntu / Debian amd64 | `fn-sync-client_<版本号>-<日期>_amd64.deb` |
-| 通用版 | Ubuntu / Debian arm64 | `fn-sync-client_<版本号>-<日期>_arm64.deb` |
-| 通用版 | x86_64 便携版 | `fn-sync-client-<版本号>-<日期>-x86_64.AppImage` |
-| 通用版 | aarch64 便携版 | `fn-sync-client-<版本号>-<日期>-aarch64.AppImage` |
-| 信创版 | 麒麟 V10 / UOS（x86_64） | `xinchuang_fn-sync-client_<版本号>-<日期>_amd64.deb` |
-| 信创版 | 麒麟 V10 / UOS（aarch64） | `xinchuang_fn-sync-client_<版本号>-<日期>_arm64.deb` |
-| 信创版 | x86_64 便携版 | `xinchuang_fn-sync-client-<版本号>-<日期>-x86_64.AppImage` |
-| 信创版 | aarch64 便携版 | `xinchuang_fn-sync-client-<版本号>-<日期>-aarch64.AppImage` |
+| 通用版 | Ubuntu / Debian amd64 | `fn-sync-client_0.2.3-20261201_amd64.deb` |
+| 通用版 | Ubuntu / Debian arm64 | `fn-sync-client_0.2.3-20261201_arm64.deb` |
+| 通用版 | x86_64 便携版 | `fn-sync-client-0.2.3-20261201-x86_64.AppImage` |
+| 通用版 | aarch64 便携版 | `fn-sync-client-0.2.3-20261201-aarch64.AppImage` |
+| 信创版 | 麒麟 V10 / UOS（x86_64） | `xinchuang_fn-sync-client_0.2.3-20261201_amd64.deb` |
+| 信创版 | 麒麟 V10 / UOS（aarch64） | `xinchuang_fn-sync-client_0.2.3-20261201_arm64.deb` |
+| 信创版 | x86_64 便携版 | `xinchuang_fn-sync-client-0.2.3-20261201-x86_64.AppImage` |
+| 信创版 | aarch64 便携版 | `xinchuang_fn-sync-client-0.2.3-20261201-aarch64.AppImage` |
 
 版本号沿用上游官方客户端（当前 `0.2.3`），后面接构建日期（如 `0.2.3-20261201`），
 日期递增，因此新版可直接覆盖升级旧包。
@@ -96,26 +96,30 @@ chmod +x <便携版文件>
 | 麒麟 V10 SP1 | 麒麟 990 | aarch64 | deb 安装、wayland 会话显示、按需同步 |
 | UOS 20 专业版 | 未记录 | x86_64 | deb 安装、DDE 文件管理器集成、按需同步 |
 
-通用版：Ubuntu 26.04 LTS（x86_64）完成 deb / 便携版构建与运行验证；
-aarch64 产物在 Ubuntu 22.04 arm64 环境中构建（glibc 符号上限 2.34），真机验证待补。
+通用版：两个架构都在 ubuntu:22.04 容器中构建，glibc 符号上限 2.34，
+因此 amd64 / aarch64 均可运行于 Ubuntu 22.04+ / Debian 12+；
+Ubuntu 26.04（x86_64）完成 deb / 便携版构建与运行验证，arm64 真机验证待补。
 
-> amd64 产物在较新的构建机上编译，依赖 `libc6 >= 2.39`（Rust 标准库引用了 glibc 2.39
-> 的 `pidfd_*` 弱符号），因此 amd64 实际需要 Ubuntu 24.04+ / Debian 13+ 等较新系统；
-> 需要更旧基线的 x86_64 系统请使用信创版或自行在目标基线环境构建。
+> Tauri 2 要求 `libwebkit2gtk-4.1-0 >= 2.41.90`。Ubuntu 22.04 初始源里的 4.1 只有
+> 2.36，安装前请先 `sudo apt update`，让它从 jammy-updates 升级到 2.50.4 再装本包；
+> Debian 12 及更新的发行版默认即满足。
 
 其它架构（如龙芯 loongarch64）尚未构建和验证。
 
 ## 从源码构建
 
-各目录内自带构建脚本，顶层不重复：
+构建统一在容器内进行，仓库目录不会被编译产物污染；工具链与 crate 缓存放在
+`~/fn-sync-build/`，容器只在构建时启动。
 
 ```bash
-# 通用版（本机需 webkit2gtk-4.1 开发包）
-cd fn-sync-linux-generic && ./debian-build.sh
-# 便携版
-./scripts/build-appimage.sh
+# 通用版（宿主机需安装 mksquashfs 用于便携版拼装）
+cd fn-sync-linux-generic
+./debian-build.sh                    # amd64 deb
+ARCH=aarch64 ./debian-build.sh       # arm64 deb
+./scripts/build-appimage.sh          # amd64 便携版
+ARCH=aarch64 ./scripts/build-appimage.sh
 
-# 信创版（常驻容器 xinchuang-build / xinchuang-arm，glibc 2.28）
+# 信创版
 cd fn-sync-linux-xinchuang
 ./build-docker.sh          # x86_64 deb（含 DDE 插件）
 ./build-docker-arm64.sh    # aarch64 deb（含 Peony 插件）
@@ -124,6 +128,7 @@ cd fn-sync-linux-xinchuang
 ```
 
 版本号由上游版本号加构建日期自动生成（如 `0.2.3-20261201`），无需手工修改。
+各构建容器的创建方式与依赖说明见 [`docs/BUILD.md`](docs/BUILD.md)；
 版本发布流程与资产命名见 [`docs/PUBLISHING.md`](docs/PUBLISHING.md)。
 
 ## 项目结构

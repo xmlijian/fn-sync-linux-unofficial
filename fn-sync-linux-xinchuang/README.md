@@ -18,29 +18,30 @@
 必须用 **debian:buster（glibc 2.28）容器**构建——产物要在 UOS 20（glibc 2.28）
 与麒麟 V10 SP1（glibc 2.31）上运行，宿主系统（glibc 2.39）编出来的二进制目标机跑不了。
 
-构建用的容器已常驻保留，**不要删、不要重建**（cargo 缓存、交叉工具链、arm64 sysroot 都在容器里）：
+容器只在构建时启动；工具链与 crate 缓存在宿主机 `~/fn-sync-build/xc-{x86,arm64}`，
+删掉容器不会丢失。容器的创建方式见顶层 [`docs/BUILD.md`](../docs/BUILD.md)。
 
 | 容器 | 用途 | 内容 |
 |---|---|---|
-| `xinchuang-build` | x86_64 构建 | rustup 工具链、cargo-deb、crates 缓存 |
-| `xinchuang-arm` | aarch64 交叉构建 | aarch64-linux-gnu 工具链、arm64 sysroot(`/opt/sysroot`)、aarch64 target、cargo-deb |
+| `build-xc-x86` | x86_64 构建 | rustup 工具链、cargo-deb、crates 缓存 |
+| `build-xc-arm64` | aarch64 交叉构建 | aarch64-linux-gnu 工具链、arm64 sysroot(`/opt/sysroot`)、aarch64 target、cargo-deb |
 
 ```bash
 # x86_64（UOS 20）：会先构建 DDE 扩展，再用 --variant dde 打包
 ./build-docker.sh
-# 产物: src-tauri/target/debian/fn-sync-client_0.2.3-<构建日期>_amd64.deb
+# 产物: ~/fn-sync-build/xc-x86/target/debian/fn-sync-client_0.2.3-<构建日期>_amd64.deb
 #       （package-xinchuang.sh 汇总时重命名为 xinchuang_fn-sync-client_0.2.3-<构建日期>_amd64.deb）
 
 # aarch64（麒麟 V10 SP1 飞腾/麒麟990）：会先构建 Peony 插件，再用 --variant peony 打包
 ./build-docker-arm64.sh
-# 产物: src-tauri/target/debian/fn-sync-client_0.2.3-<构建日期>_arm64.deb
+# 产物: ~/fn-sync-build/xc-arm64/target/debian/fn-sync-client_0.2.3-<构建日期>_arm64.deb
 #       （package-xinchuang.sh 汇总时重命名为 xinchuang_fn-sync-client_0.2.3-<构建日期>_arm64.deb）
 
-# 单独构建文件管理器插件
+# 单独构建文件管理器插件（需要目标机的私有库，通常直接用预编译产物）
 ./scripts/build-dde-plugin.sh     # x86_64 → plugins/dde/build/libfnsync-dde.so
 ./scripts/build-peony-plugin.sh   # arm64  → plugins/peony/build/libfnsync-peony-*.so
 
-# 构建便携版（AppImage，复用上面两个架构的 release 二进制）
+# 构建便携版（AppImage，复用上面两个架构的 release 二进制；宿主需 mksquashfs）
 ./scripts/build-appimage.sh
 # 产物: artifacts/fn-sync-client-0.2.3-<构建日期>-{x86_64,aarch64}.AppImage
 
@@ -49,8 +50,8 @@
 # 输出目录: artifacts/信创版/
 
 # 需要进容器手工排查：
-docker start xinchuang-build && docker exec -it xinchuang-build bash
-docker start xinchuang-arm   && docker exec -it xinchuang-arm bash
+docker start build-xc-x86 && docker exec -it build-xc-x86 bash
+docker start build-xc-arm64   && docker exec -it build-xc-arm64 bash
 
 # 发布前自检（glibc 符号不得高于 2.28）
 objdump -T src-tauri/target/release/fn-sync-client \
@@ -118,7 +119,7 @@ amd64 包（UOS 20 专业版）额外内置 DDE 文件管理器扩展，安装�
 
 - 源码在 `plugins/dde/`（纯 C++，不依赖 Qt；`dfm-extension` 头文件随仓库放在
   `plugins/dde/include/`，JSON 解析用 `plugins/third_party/nlohmann/json.hpp`）；
-- `scripts/build-dde-plugin.sh` 在 glibc 2.28 的 `xinchuang-build` 容器里编译，
+- `scripts/build-dde-plugin.sh` 在 glibc 2.28 的 `build-xc-x86` 容器里编译，
   链接 `libdfm-extension.so.1`（首次需从目标机拷到容器 `/opt/uos-dfm/lib/`，见脚本注释）；
 - 插件直接装进 `/usr/lib/x86_64-linux-gnu/dde-file-manager/plugins/extensions/`，
   由 dpkg 负责安装/卸载（DDE 的扫描器不加载软链，所以必须是真实文件）。

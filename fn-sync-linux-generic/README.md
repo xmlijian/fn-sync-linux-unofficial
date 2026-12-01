@@ -9,32 +9,25 @@
 
 ## 构建
 
+编译在 ubuntu:22.04 容器内进行，保证 glibc 2.34 基线（Ubuntu 22.04+ / Debian 12+ 可运行）。
+容器缺失时按顶层 [`docs/BUILD.md`](../docs/BUILD.md) 创建；脚本只在构建时启动容器。
+
 ```bash
-# 系统依赖（一次性）
-sudo apt-get install -y libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev \
-  build-essential curl wget file libxdo-dev libssl-dev \
-  libayatana-appindicator3-dev librsvg2-dev
-
-# 前端
-npm install
-npm run build
-
-# 出 deb 包（cargo-deb）
+# deb 包（cargo-deb）
 ./debian-build.sh
-# 产物: src-tauri/target/debian/fn-sync-client_0.2.3-<构建日期>_amd64.deb
-#       （版本号 = 上游版本号 + 当天日期，可用 DEB_REVISION 覆盖）
+# 产物: ~/fn-sync-build/generic-x86/target/debian/fn-sync-client_0.2.3-<构建日期>_amd64.deb
+#       （版本号 = 上游版本号 + 当天日期，可用 REVISION 覆盖）
 
-# 便携版（AppImage，免安装，依赖系统 webkit2gtk-4.1 / fuse）
-cd src-tauri && cargo build --release && cd ..
+ARCH=aarch64 ./debian-build.sh
+# 产物: ~/fn-sync-build/generic-arm64/target/debian/fn-sync-client_0.2.3-<构建日期>_arm64.deb
+
+# 便携版（AppImage，免安装，依赖系统 webkit2gtk-4.1 / fuse；宿主需 mksquashfs）
 ./scripts/build-appimage.sh
-# 产物: artifacts/fn-sync-client-0.2.3-<构建日期>-x86_64.AppImage
-# 交付目录: artifacts/通用版/（deb + 便携版 + SHA256SUMS.txt）
-
-# aarch64：在 ubuntu:22.04 arm64 环境（原生或 qemu 模拟）执行相同步骤：
-#   ./debian-build.sh && ./scripts/build-appimage.sh
-# 产物: fn-sync-client_0.2.3-<构建日期>_arm64.deb、fn-sync-client-0.2.3-<构建日期>-aarch64.AppImage
-# 基线: glibc 2.34（Ubuntu 22.04 arm64 / Debian 12 arm64 可运行）
+ARCH=aarch64 ./scripts/build-appimage.sh
+# 产物: artifacts/fn-sync-client-0.2.3-<构建日期>-{x86_64,aarch64}.AppImage
 ```
+
+前端不需要 Node：直接使用仓库内已构建的 `official-ui/` 静态资源。
 
 ## 测试
 

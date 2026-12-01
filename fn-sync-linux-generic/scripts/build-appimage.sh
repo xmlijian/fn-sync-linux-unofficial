@@ -1,31 +1,33 @@
 #!/usr/bin/env bash
 # 构建通用版（Tauri 2 / webkit2gtk-4.1）便携版（AppImage）。
 #
-# 默认按本机架构构建（x86_64 / aarch64）。交叉或在容器内构建时可覆盖：
-#   ARCH=aarch64 BIN=.../target/aarch64-unknown-linux-gnu/release/fn-sync-client \
-#     ./scripts/build-appimage.sh
+# 二进制由 debian-build.sh 在 ubuntu:22.04 容器里产出（glibc 2.35 基线），
+# 这里只做 AppImage 拼装，在本机执行即可（需要 mksquashfs）。
 #
-# 运行依赖系统自带的 libwebkit2gtk-4.1 / libgtk-3 / libsoup-3.0 / fuse；
-# 二进制在本机编译，因此和本机 glibc 基线一致。
+# 用法:
+#   ./scripts/build-appimage.sh              # 本机架构
+#   ARCH=aarch64 ./scripts/build-appimage.sh # 指定架构
+#   BIN=/path/to/binary ./scripts/build-appimage.sh  # 手动指定二进制
 #
 # 不使用 appimagetool/linuxdeploy：runtime（AppImageKit 官方）+ squashfs(xz) 拼装。
 # 产物：artifacts/fn-sync-client-<版本号>-<构建日期>-<arch>.AppImage（便携版）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BUILD_ROOT="${FN_SYNC_BUILD_ROOT:-$HOME/fn-sync-build}"
 VERSION="${VERSION:-0.2.3}"
 # 与 deb 保持同一构建日期，便于对应同一批产物
 REVISION="${REVISION:-$(date +%Y%m%d)}"
 ARCH="${ARCH:-$(uname -m)}"
 case "$ARCH" in
-  x86_64|amd64) APPIMAGE_ARCH=x86_64 ;;
-  aarch64|arm64) APPIMAGE_ARCH=aarch64 ;;
+  x86_64|amd64) APPIMAGE_ARCH=x86_64; DEFAULT_BIN="$BUILD_ROOT/generic-x86/target/release/fn-sync-client" ;;
+  aarch64|arm64) APPIMAGE_ARCH=aarch64; DEFAULT_BIN="$BUILD_ROOT/generic-arm64/target/release/fn-sync-client" ;;
   *) echo "不支持的架构: $ARCH（可用: x86_64, aarch64）" >&2; exit 2 ;;
 esac
-BIN="${BIN:-$ROOT/src-tauri/target/release/fn-sync-client}"
+BIN="${BIN:-$DEFAULT_BIN}"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/fn-sync-appimage"
 
-[ -x "$BIN" ] || { echo "缺少 $BIN，先执行: cd src-tauri && cargo build --release" >&2; exit 2; }
+[ -x "$BIN" ] || { echo "缺少 $BIN，先执行: ./debian-build.sh" >&2; exit 2; }
 
 mkdir -p "$CACHE" "$ROOT/artifacts"
 if [ ! -s "$CACHE/runtime-$APPIMAGE_ARCH" ]; then

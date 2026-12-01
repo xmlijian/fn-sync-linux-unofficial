@@ -2,7 +2,7 @@
 # 构建麒麟 Peony 文件管理器插件（arm64）：
 #   右键菜单（下载/释放/始终保留/取消保留）+ 文件状态角标。
 #
-# 在常驻的 xinchuang-arm 交叉容器里编译，使用麒麟官方源里的
+# 在常驻的 build-xc-arm64 交叉容器里编译，使用麒麟官方源里的
 # Qt **5.12.12** 与 libpeony-dev 3.20.4 头文件/库。
 #
 # 为什么用 5.12 而不是更新的 5.15：麒麟 V10 SP1 各批次 Qt 版本不同
@@ -14,9 +14,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
-docker start xinchuang-arm >/dev/null 2>&1 || true
+docker start build-xc-arm64 >/dev/null 2>&1 || true
 
-docker exec -e ROOT="$ROOT" xinchuang-arm bash -lc '
+docker exec -e ROOT="$ROOT" build-xc-arm64 bash -lc '
 set -e
 export PATH=/usr/local/bin:/usr/bin:/bin:$PATH
 

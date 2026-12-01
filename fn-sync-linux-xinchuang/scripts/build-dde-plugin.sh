@@ -3,23 +3,23 @@
 #   右键菜单（下载/释放/始终保留/取消保留）+ 文件状态角标。
 #
 # 交叉/兼容构建说明：
-#   - 用 glibc 2.28 的 xinchuang-build 容器编译（UOS 20 的 glibc 也是 2.28）；
+#   - 用 glibc 2.28 的 build-xc-x86 容器编译（UOS 20 的 glibc 也是 2.28）；
 #   - dfm-extension 是纯 C++ 接口，插件不链接 Qt，只链接 libdfm-extension.so.1；
 #   - 头文件随仓库放在 plugins/dde/include/（来自 libdfm-extension-dev 6.0.58.91），
 #     ABI 自 6.0 起稳定；
 #   - 链接用的 libdfm-extension.so.1 不放进仓库，由脚本从容器内 /opt/uos-dfm/lib
 #     读取。首次使用前从目标机拷一份：
 #       scp test@<UOS机>:/usr/lib/x86_64-linux-gnu/libdfm-extension.so.6.0.60.9 /tmp/
-#       docker cp /tmp/libdfm-extension.so.6.0.60.9 xinchuang-build:/opt/uos-dfm/lib/
+#       docker cp /tmp/libdfm-extension.so.6.0.60.9 build-xc-x86:/opt/uos-dfm/lib/
 #
 # 产物：plugins/dde/build/libfnsync-dde.so
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
-docker start xinchuang-build >/dev/null 2>&1 || true
+docker start build-xc-x86 >/dev/null 2>&1 || true
 
-docker exec -e ROOT="$ROOT" xinchuang-build bash -lc '
+docker exec -e ROOT="$ROOT" build-xc-x86 bash -lc '
 set -e
 SRC=/project/plugins/dde
 B="$SRC/build"
