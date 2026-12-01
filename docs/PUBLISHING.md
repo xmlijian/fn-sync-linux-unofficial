@@ -15,8 +15,8 @@
 
 | 资产 | 对应版本 | 系统 |
 |---|---|---|
-| `fn-sync-client_X.Y.Z-<日期>_amd64.deb` | 通用版 | Ubuntu 22.04+/Debian 12+（amd64） |
-| `fn-sync-client_X.Y.Z-<日期>_arm64.deb` | 通用版 | Ubuntu 22.04+/Debian 12+（aarch64） |
+| `fn-sync-client_X.Y.Z-<日期>_amd64.deb` | 通用版 | Ubuntu 24.04+ / Debian 13+（amd64，glibc ≥ 2.39） |
+| `fn-sync-client_X.Y.Z-<日期>_arm64.deb` | 通用版 | Ubuntu 22.04+ / Debian 12+（aarch64，glibc ≥ 2.34） |
 | `fn-sync-client-X.Y.Z-<日期>-x86_64.AppImage` | 通用版 | 便携版（x86_64） |
 | `fn-sync-client-X.Y.Z-<日期>-aarch64.AppImage` | 通用版 | 便携版（aarch64） |
 | `xinchuang_fn-sync-client_X.Y.Z-<日期>_amd64.deb` | 信创版 | 麒麟 V10 / UOS（x86_64） |

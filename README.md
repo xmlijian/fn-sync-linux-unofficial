@@ -26,7 +26,7 @@
 
 | 目录 | 版本 | 运行框架 | WebKit / libsoup | glibc 基线 | 目标系统 |
 |---|---|---|---|---|---|
-| `fn-sync-linux-generic/` | 通用版 | Tauri 2.x | webkit2gtk-**4.1** / soup3 | 跟随本机（较新） | Ubuntu 22.04+/24.04+、Debian 12+、Fedora 38+ |
+| `fn-sync-linux-generic/` | 通用版 | Tauri 2.x | webkit2gtk-**4.1** / soup3 | amd64 ≥ 2.39，arm64 ≥ 2.34 | Ubuntu 24.04+（amd64）/ 22.04+（arm64）、Debian 13+、Fedora 40+ |
 | `fn-sync-linux-xinchuang/` | 信创版 | Tauri 1.6 | webkit2gtk-**4.0** / soup2 | 2.28 | 麒麟 V10 SP1、UOS 20 专业版（x86_64 / aarch64） |
 
 **为什么必须分成两个版本**：核心差异在 Tauri 版本，而 Tauri 版本又由系统的 WebKit
@@ -98,6 +98,10 @@ chmod +x <便携版文件>
 
 通用版：Ubuntu 26.04 LTS（x86_64）完成 deb / 便携版构建与运行验证；
 aarch64 产物在 Ubuntu 22.04 arm64 环境中构建（glibc 符号上限 2.34），真机验证待补。
+
+> amd64 产物在较新的构建机上编译，依赖 `libc6 >= 2.39`（Rust 标准库引用了 glibc 2.39
+> 的 `pidfd_*` 弱符号），因此 amd64 实际需要 Ubuntu 24.04+ / Debian 13+ 等较新系统；
+> 需要更旧基线的 x86_64 系统请使用信创版或自行在目标基线环境构建。
 
 其它架构（如龙芯 loongarch64）尚未构建和验证。
 

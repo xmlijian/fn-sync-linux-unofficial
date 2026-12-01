@@ -33,6 +33,40 @@ Version: 1.10
 EOF
 ' >/dev/null
 
+# sysroot 由目标机文件打包而来，部分 .so 是指向 /lib、/usr/lib 的绝对符号链接，
+# 在容器内会失效，导致链接器退回静态库（libpthread.a 非 PIC，cdylib 链接失败）。
+# 这里把指向 sysroot 里确实存在的目标的绝对链接改写为 sysroot 内路径。
+docker exec "$CONTAINER" bash -lc '
+  find /opt/sysroot -xtype l 2>/dev/null | while read -r link; do
+    tgt=$(readlink "$link")
+    case "$tgt" in
+      /opt/sysroot/*) new="$tgt" ;;
+      /*) new="/opt/sysroot$tgt" ;;
+      *) continue ;;
+    esac
+    [ -e "$new" ] && ln -sfn "$new" "$link"
+  done
+' >/dev/null
+
+# 交叉链接必须让 aarch64-linux-gnu-gcc 使用容器内 sysroot，否则 ld 会报
+# "cannot find /lib/aarch64-linux-gnu/libc.so.6 inside /"。容器重建后
+# /root/.cargo/config.toml 会丢失，这里幂等写入。
+docker exec "$CONTAINER" bash -lc '
+  cfg=/root/.cargo/config.toml
+  grep -q "sysroot=/opt/sysroot" "$cfg" 2>/dev/null && exit 0
+  cat > "$cfg" <<EOF
+[source.crates-io]
+replace-with = "ustc"
+
+[source.ustc]
+registry = "sparse+https://mirrors.ustc.edu.cn/crates.io-index/"
+
+[target.aarch64-unknown-linux-gnu]
+linker = "aarch64-linux-gnu-gcc"
+rustflags = ["-C", "link-arg=--sysroot=/opt/sysroot"]
+EOF
+' >/dev/null
+
 run() {
   docker exec "$CONTAINER" bash -lc "export PATH=/root/.cargo/bin:\$PATH \
     PKG_CONFIG_SYSROOT_DIR=/opt/sysroot \
