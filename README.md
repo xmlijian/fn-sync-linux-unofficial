@@ -146,6 +146,8 @@ cd fn-sync-linux-xinchuang
 
 ## 已知限制
 
+- 通用版的文件管理器角标与右键菜单依赖 `python3-nautilus`（Ubuntu 默认未安装，
+  需 `sudo apt install python3-nautilus`），未安装时不影响同步功能；
 - 按需同步依赖系统 FUSE 与 `fusermount3`；麒麟 134 等仅有 `fusermount` 的系统会自动回退；
 - 协议为逆向所得，官方客户端更新后可能失效，需要重新抓包校准；
 - 通用版 aarch64 与龙芯等架构尚缺真机验证；
