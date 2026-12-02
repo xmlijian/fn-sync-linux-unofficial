@@ -50,16 +50,16 @@ webkit2gtk-4.1（libsoup3）之上；麒麟 V10 SP1、UOS 20 的软件源里只�
 
 | 版本 | 系统 | 文件 |
 |---|---|---|
-| 通用版 | Ubuntu / Debian amd64 | `fn-sync-client_0.2.3-20261201_amd64.deb` |
-| 通用版 | Ubuntu / Debian arm64 | `fn-sync-client_0.2.3-20261201_arm64.deb` |
-| 通用版 | x86_64 便携版 | `fn-sync-client-0.2.3-20261201-x86_64.AppImage` |
-| 通用版 | aarch64 便携版 | `fn-sync-client-0.2.3-20261201-aarch64.AppImage` |
-| 信创版 | 麒麟 V10 / UOS（x86_64） | `xinchuang_fn-sync-client_0.2.3-20261201_amd64.deb` |
-| 信创版 | 麒麟 V10 / UOS（aarch64） | `xinchuang_fn-sync-client_0.2.3-20261201_arm64.deb` |
-| 信创版 | x86_64 便携版 | `xinchuang_fn-sync-client-0.2.3-20261201-x86_64.AppImage` |
-| 信创版 | aarch64 便携版 | `xinchuang_fn-sync-client-0.2.3-20261201-aarch64.AppImage` |
+| 通用版 | Ubuntu / Debian amd64 | `fn-sync-client_0.2.3-20261202_amd64.deb` |
+| 通用版 | Ubuntu / Debian arm64 | `fn-sync-client_0.2.3-20261202_arm64.deb` |
+| 通用版 | x86_64 便携版 | `fn-sync-client-0.2.3-20261202-x86_64.AppImage` |
+| 通用版 | aarch64 便携版 | `fn-sync-client-0.2.3-20261202-aarch64.AppImage` |
+| 信创版 | 麒麟 V10 / UOS（x86_64） | `xinchuang_fn-sync-client_0.2.3-20261202_amd64.deb` |
+| 信创版 | 麒麟 V10 / UOS（aarch64） | `xinchuang_fn-sync-client_0.2.3-20261202_arm64.deb` |
+| 信创版 | x86_64 便携版 | `xinchuang_fn-sync-client-0.2.3-20261202-x86_64.AppImage` |
+| 信创版 | aarch64 便携版 | `xinchuang_fn-sync-client-0.2.3-20261202-aarch64.AppImage` |
 
-版本号沿用上游官方客户端（当前 `0.2.3`），后面接构建日期（如 `0.2.3-20261201`），
+版本号沿用上游官方客户端（当前 `0.2.3`），后面接构建日期（如 `0.2.3-20261202`），
 日期递增，因此新版可直接覆盖升级旧包。
 
 ## 安装
@@ -122,7 +122,7 @@ cd fn-sync-linux-xinchuang
 ./scripts/package-xinchuang.sh
 ```
 
-版本号由上游版本号加构建日期自动生成（如 `0.2.3-20261201`），无需手工修改。
+版本号由上游版本号加构建日期自动生成（如 `0.2.3-20261202`），无需手工修改。
 各构建容器的创建方式与依赖说明见 [`docs/BUILD.md`](docs/BUILD.md)；
 版本发布流程与资产命名见 [`docs/PUBLISHING.md`](docs/PUBLISHING.md)。
 

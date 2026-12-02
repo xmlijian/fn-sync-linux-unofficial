@@ -81,6 +81,9 @@ strip = true
 maintainer = "fn-sync linux port"
 copyright = "Use of this software is for interoperability research"
 depends = "$auto, libwebkit2gtk-4.1-0, libgtk-3-0, libayatana-appindicator3-1, fuse3"
+# 文件管理器角标与右键菜单由 Nautilus 的 Python 扩展实现，Ubuntu 默认不装
+# python3-nautilus。缺失时只影响角标/菜单，不影响同步，故用 Recommends。
+recommends = "python3-nautilus"
 section = "utils"
 priority = "optional"
 extended-description = """\

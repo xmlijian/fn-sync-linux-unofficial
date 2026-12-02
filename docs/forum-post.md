@@ -77,26 +77,26 @@ GitHub 直连慢或者打不开时，在完整下载链接前面加上下面任�
 - `https://gh-proxy.com/`
 - `https://ghfast.top/`
 
-例如要下载 `fn-sync-client_0.2.3-20261201_amd64.deb`，原链接是：
+例如要下载 `fn-sync-client_0.2.3-20261202_amd64.deb`，原链接是：
 
 ```
-https://github.com/xmlijian/fn-sync-linux-unofficial/releases/download/v0.2.3/fn-sync-client_0.2.3-20261201_amd64.deb
+https://github.com/xmlijian/fn-sync-linux-unofficial/releases/download/v0.2.3/fn-sync-client_0.2.3-20261202_amd64.deb
 ```
 
 改成走代理：
 
 ```
-https://ghproxy.net/https://github.com/xmlijian/fn-sync-linux-unofficial/releases/download/v0.2.3/fn-sync-client_0.2.3-20261201_amd64.deb
+https://ghproxy.net/https://github.com/xmlijian/fn-sync-linux-unofficial/releases/download/v0.2.3/fn-sync-client_0.2.3-20261202_amd64.deb
 ```
 
 也可以命令行直接下：
 
 ```bash
 # 原地址
-wget https://github.com/xmlijian/fn-sync-linux-unofficial/releases/download/v0.2.3/fn-sync-client_0.2.3-20261201_amd64.deb
+wget https://github.com/xmlijian/fn-sync-linux-unofficial/releases/download/v0.2.3/fn-sync-client_0.2.3-20261202_amd64.deb
 
 # 代理
-wget https://ghproxy.net/https://github.com/xmlijian/fn-sync-linux-unofficial/releases/download/v0.2.3/fn-sync-client_0.2.3-20261201_amd64.deb
+wget https://ghproxy.net/https://github.com/xmlijian/fn-sync-linux-unofficial/releases/download/v0.2.3/fn-sync-client_0.2.3-20261202_amd64.deb
 ```
 
 > 代理服务由第三方提供，可能随时失效或限速。原地址始终有效，代理只是备选。
@@ -105,14 +105,14 @@ wget https://ghproxy.net/https://github.com/xmlijian/fn-sync-linux-unofficial/re
 
 | 文件 | 版本 | 适用 |
 |---|---|---|
-| `fn-sync-client_0.2.3-20261201_amd64.deb` | 通用版 | Ubuntu / Debian x86_64 |
-| `fn-sync-client_0.2.3-20261201_arm64.deb` | 通用版 | Ubuntu / Debian arm64 |
-| `fn-sync-client-0.2.3-20261201-x86_64.AppImage` | 通用版 | x86_64 便携版 |
-| `fn-sync-client-0.2.3-20261201-aarch64.AppImage` | 通用版 | aarch64 便携版 |
-| `xinchuang_fn-sync-client_0.2.3-20261201_amd64.deb` | 信创版 | UOS 20（x86_64） |
-| `xinchuang_fn-sync-client_0.2.3-20261201_arm64.deb` | 信创版 | 麒麟 V10 SP1（aarch64） |
-| `xinchuang_fn-sync-client-0.2.3-20261201-x86_64.AppImage` | 信创版 | x86_64 便携版 |
-| `xinchuang_fn-sync-client-0.2.3-20261201-aarch64.AppImage` | 信创版 | aarch64 便携版 |
+| `fn-sync-client_0.2.3-20261202_amd64.deb` | 通用版 | Ubuntu / Debian x86_64 |
+| `fn-sync-client_0.2.3-20261202_arm64.deb` | 通用版 | Ubuntu / Debian arm64 |
+| `fn-sync-client-0.2.3-20261202-x86_64.AppImage` | 通用版 | x86_64 便携版 |
+| `fn-sync-client-0.2.3-20261202-aarch64.AppImage` | 通用版 | aarch64 便携版 |
+| `xinchuang_fn-sync-client_0.2.3-20261202_amd64.deb` | 信创版 | UOS 20（x86_64） |
+| `xinchuang_fn-sync-client_0.2.3-20261202_arm64.deb` | 信创版 | 麒麟 V10 SP1（aarch64） |
+| `xinchuang_fn-sync-client-0.2.3-20261202-x86_64.AppImage` | 信创版 | x86_64 便携版 |
+| `xinchuang_fn-sync-client-0.2.3-20261202-aarch64.AppImage` | 信创版 | aarch64 便携版 |
 
 另附 `SHA256SUMS.txt`，下载后在同目录执行 `sha256sum -c SHA256SUMS.txt` 校验完整性，
 走代理下载的文件同样适用。版本号沿用官方客户端版本（`0.2.3`）加构建日期，
@@ -177,7 +177,7 @@ macOS 的 CloudStorage 目录语义一致），挂载后目录内容由 NAS 实�
 
 ## 测试情况
 
-**本帖 v0.2.3（构建日期 20261201）已实测：**
+**本帖 v0.2.3（构建日期 20261202）已实测：**
 
 通用版（Ubuntu 26.04 x86_64，Wayland 会话）：安装 → 登录 → 同步全流程；
 deb 与便携版均完成构建和运行验证。
