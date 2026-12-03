@@ -1,5 +1,5 @@
-// 用真实 Tauri IPC 测试产出的响应样本渲染已发布页面。
-// 这是真实 NAS 测试的补充，不能替代后端实际执行。
+// Render shipped pages using response fixtures produced by the real Tauri IPC test.
+// This complements the real NAS tests; it does not replace backend execution.
 const fs=require('fs'),http=require('http'),path=require('path'),cp=require('child_process');
 const root=path.resolve(__dirname,'../official-ui');
 const fixture=JSON.parse(fs.readFileSync(process.env.FN_SYNC_UI_FIXTURES || '/tmp/fn-ui-fixtures.json','utf8'));

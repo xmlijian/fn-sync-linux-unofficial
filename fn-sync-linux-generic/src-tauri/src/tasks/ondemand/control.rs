@@ -1,4 +1,4 @@
-//! 本地控制不经过 FUSE 挂载点，也不从其它进程修改缓存。
+//! Local control never traverses the FUSE mount or modifies cache from another process.
 use super::{
     cache::CacheMgr,
     fs::{Shared, ROOT_INO},
@@ -26,7 +26,7 @@ struct Request {
 
 pub fn start(shared: Arc<Shared>) -> Result<()> {
     let path = shared.cache.root().join("control.sock");
-    // 缓存目录属于当前用户；上次挂载残留的 socket 可安全替换。
+    // Cache directory belongs to this user; stale socket from the prior mount is safe to replace.
     if path.exists() {
         std::fs::remove_file(&path)?;
     }
@@ -370,6 +370,7 @@ mod integration_tests {
         let cfg = OnDemandConfig {
             task_id: 1,
             task_name: "test".into(),
+            identifier: "test-id".into(),
             mountpoint: tmp.path().join("mount"),
             nas_root: "root".into(),
             cache_root: tmp.path().join("cache"),
@@ -681,6 +682,7 @@ mod large_placeholder_tests {
             OnDemandConfig {
                 task_id: 1,
                 task_name: "range-test".into(),
+                identifier: "range-test-id".into(),
                 mountpoint: tmp.path().join("mount"),
                 nas_root: "root".into(),
                 cache_root: tmp.path().join("cache"),
@@ -697,7 +699,7 @@ mod large_placeholder_tests {
             .await
             .unwrap()
             .unwrap();
-        // 模拟已释放的 ISO 缓存，随后由 Nautilus/GIO 在多个偏移处嗅探。
+        // Simulate a cached ISO that was released, then Nautilus/GIO sniffing several offsets.
         let cached = std::fs::File::create(shared.cache.file_path("large.iso")).unwrap();
         cached.set_len(4 * 1024 * 1024 * 1024).unwrap();
         drop(cached);
@@ -738,6 +740,7 @@ mod large_placeholder_tests {
         let cfg = OnDemandConfig {
             task_id: 1,
             task_name: "range-fuse".into(),
+            identifier: "range-fuse-id".into(),
             mountpoint: tmp.path().join("mount"),
             nas_root: "root".into(),
             cache_root: tmp.path().join("cache"),

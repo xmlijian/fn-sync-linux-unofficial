@@ -30,11 +30,10 @@
 
 ## 3. authx 签名（HTTP 请求签名）
 
-已恢复的常量（从二进制混淆解出，双重验证一致）。字面值不在此文档重复，
-见 `src-tauri/src/connect/fnid.rs` 的 `SIGN_PREFIX` / `SIGN_API_KEY`:
+已恢复的常量（从二进制混淆解出，双重验证一致）:
 ```
-PREFIX  : 30 字节常量
-API_KEY : 26 字节常量
+PREFIX  = "NDzZTVxnRKP8Z0jXg1VAMonaG8akvh"   (30 字节)
+API_KEY = "zIGtkc3dqZnJpd29qZXJqa2w7c"       (26 字节)
 ```
 
 请求 query（build_authx 格式串恢复）:
@@ -256,7 +255,7 @@ get_git_hash
 
 ---
 
-# 11. 实测校准（对测试 NAS，2026-11-20）
+# 11. 实测校准（对真实 NAS 192.168.23.168，2026-11-20）
 
 用真实 fnOS NAS 逐项验证了上述推断，记录**确认事实**与**未解阻塞点**。
 
@@ -266,7 +265,7 @@ get_git_hash
 - NAS 使用自签证书。webkit2gtk 必须**在窗口自身 WebContext** 上设置
   `TLSErrorsPolicy::Ignore`（wry 为每个窗口建独立 WebContext，
   全局 `WebContext::default()` 无效）。
-- 验证：`--selftest-url https://<nas>:5667/c/oauth` → `SELFTEST_OK`。
+- 验证：`--selftest-url https://192.168.23.168:5667/c/oauth` → `SELFTEST_OK`。
 
 ### 同步服务端点存活
 - `/sync/comm` 返回 **400**（不是 502）→ NAS 端同步服务已运行。
@@ -327,7 +326,7 @@ x-sign: nonce=<纯数字>&timestamp=<纯数字>&sign=<hex>
 ```
 machineId=2f78cca96fb947208d9fdc8d190de3fb8001fdb2
 inited=1; rev=1.2.1010; https=5667; modelId=0x0A9880
-host=nas.local  port=5666(HTTP) / 5667(HTTPS)
+host=xmweite.local  port=5666(HTTP) / 5667(HTTPS)
 ```
 
 ## 11.2 阻塞点：`/c/oauth` 在该 NAS 上不存在
@@ -419,7 +418,7 @@ NAS 自带登录页 `/biz/oppo/login` 可用（200）。登录后 token 落在
 # 12. 抓包 + 反编译实测结论（2026-11-20，决定性证据）
 
 方法：把官方 **Windows 客户端 0.2.3** 装进 Win10 虚拟机，连本机假 NAS
-（`https://<nas>:5667`，自签证书 + 全量请求记录），同时用
+（`https://192.168.23.88:5667`，自签证书 + 全量请求记录），同时用
 Ghidra 12.1.4 对 macOS 版二进制按地址强制反编译。
 
 ## 12.1 真实请求格式（抓包，已确认）
@@ -494,7 +493,7 @@ k2 = "zF01TfcmzRhmcs3qlzk4zh36"      (26)
 含 path/action/host/connid/trace/base64/hex 派生值 —— **全部未命中**。
 
 **决定性实验**：把官方客户端产生的真实 `x-sign` 原样重放给真 NAS
-（`<nas>:5667`），返回 **`invalid sign`**。
+（`192.168.23.168:5667`），返回 **`invalid sign`**。
 
 > 结论：签名绑定了**目标主机或连接会话状态**（客户端对 `.88` 计算的签名，
 > 拿去 `.168` 用不了）。因此槽 2 / 槽 5 必然包含 host、connid、trace-id
@@ -531,11 +530,10 @@ sign   = HMAC-SHA256(key = K2, msg)                 # 小写 hex
 x-sign = "nonce={nonce}&timestamp={timestamp}&sign={sign}"
 ```
 
-常量（26 字节，从 `_OBFBYTES_SDATA` 逐字节解码）。字面值见
-`src-tauri/src/connect/authx.rs` 的 `SIGN_SLOT1` / `SIGN_HMAC_KEY`:
+常量（26 字节，从 `_OBFBYTES_SDATA` 逐字节解码）：
 ```
-K1 : 签名消息首段（26 字节）
-K2 : HMAC 密钥（26 字节）
+K1 = "Fb93ZNftshbftT9143nbFtf8Md"
+K2 = "zF01TfcmzRhmcs3qlzk4zh36nC"
 ```
 `path` = 请求路径（如 `/sync/comm`），`nonce` ∈ [10000, 100000000)，`timestamp` = 毫秒。
 
@@ -591,7 +589,7 @@ oauth proxy state cleaned:
 即：webview 的 `proxy_url` 指向本地代理，代理转发到 NAS 并捕获授权回传。
 exe 内**不含 `/c/oauth` 字面量**。
 
-## 13.5 NAS 端点现状（真机 `<nas>:5667`）
+## 13.5 NAS 端点现状（真机 192.168.23.168:5667）
 
 | 路径 | 结果 | 说明 |
 |---|---|---|
@@ -671,11 +669,11 @@ frame = sig + json_body
 | `file.ls {"path":"vol2/1000/下载"}` | 目录内容 `[{name,uid,size,mtim,btim}]` |
 | `file.mkdir {"path":...}` | 建目录 |
 | `appcgi.sysinfo.getTrimVersion` | `{"trimVersion":"1.2.1010","edition":"Mainland-PE","platform":"x86"}` |
-| `appcgi.sysinfo.getHostName` | `{"hostName":"nas","hasUsers":true,"trimVersion":"1.2.1010"}` |
-| `user.info` | `{"userInfo":{"user":"<用户名>","uid":1000,"admin":true,"groups":[...]}}` |
+| `appcgi.sysinfo.getHostName` | `{"hostName":"xmweite","hasUsers":true,"trimVersion":"1.2.1010"}` |
+| `user.info` | `{"userInfo":{"user":"xmlijian","uid":1000,"admin":true,"groups":[...]}}` |
 | `stor.getUserStorage` | `{"stor":[{id,level:"basic",fstype:"btrfs",diskType:"SSD",fssize,frsize}]}` |
 
-**实测结果**：登录成功，读出 12 个卷（HDD / 下载 / 项目A / iso / 项目B /
+**实测结果**：登录成功，读出 12 个卷（HDD / 下载 / 零壹桥V10 / iso / 通联项目 /
 Docker / 百度网盘 / vscode-workspace / …），存储 btrfs/SSD。
 
 ## 14.4 参考实现
@@ -728,10 +726,10 @@ fn-sync-client --selftest-sync <host[:port]> <user> <password>
    → 本地写文件验证上传 → NAS 写文件验证下载 → 清理
 ```
 
-实测结果（测试 NAS, fnOS 0.20.12 / trim 1.2.1010）：
+实测结果（NAS 192.168.23.168, fnOS 0.20.12 / trim 1.2.1010）：
 ```
 [1/5] 登录成功 uid=1000
-[2/5] 卷: ["HDD","下载","项目A","iso","项目B","Docker","百度网盘",
+[2/5] 卷: ["HDD","下载","零壹桥V10","iso","通联项目","Docker","百度网盘",
            "ISO","vscode-workspace","vscode-tools","preseed","ubuntu-seed"]
 [3/5] 上传 58 字节
 [4/5] 下载回读

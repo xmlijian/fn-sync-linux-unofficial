@@ -18,8 +18,9 @@
 //! 注意：服务端**有 nonce 重放保护**（重复 nonce 返回 `duplicat nonce`），
 //! 每次都必须用新 nonce。
 //!
-//! 常量来源（`_OBFBYTES_SDATA` 混淆块逐字节解码，均为 26 字节整）：
-//! 字面值见下方 `SIGN_SLOT1` / `SIGN_HMAC_KEY` 定义。
+//! 常量来源（`_OBFBYTES_SDATA` 混淆块逐字节解码，26 字节整）：
+//!   SIGN_SLOT1  = "Fb93ZNftshbftT9143nbFtf8Md"
+//!   SIGN_HMAC_KEY = "zF01TfcmzRhmcs3qlzk4zh36nC"
 
 use hmac::{Hmac, Mac};
 use rand::Rng;

@@ -280,7 +280,49 @@ impl TaskManager {
             )
             .await;
         } else if task.open_cloud == 1 {
+            // 数据库说这个 pc_path 就是按需挂载点，这是权威归属信息：旧版本没有写
+            // 归属标记（升级/丢库场景），或标记还记着已删除任务的 id（删任务重建），
+            // 这里都改成当前任务，使目录能被正确识别并自愈。
+            let p = std::path::Path::new(&task.pc_path);
+            let needs_adopt = match crate::tasks::ondemand::ownership::lookup(p) {
+                None => true,
+                Some(marker) => marker.task_id != task.id,
+            };
+            if needs_adopt {
+                let marker = crate::tasks::ondemand::ownership::Marker::new(
+                    task.id,
+                    &task.identifier,
+                    &task.nas_path,
+                );
+                if let Err(e) = crate::tasks::ondemand::ownership::register(p, &marker) {
+                    tracing::warn!(task_id = task.id, error = %e, "adopt on-demand marker failed");
+                }
+            }
             return self.start_ondemand(db, task, acc, nas, filter).await;
+        }
+
+        // 普通同步禁止写进按需挂载点：否则会把 NAS 全量文件灌进挂载点，
+        // 该目录之后再也无法作为按需目录使用（重装后“提示新建空文件夹”的历史根因）。
+        let pc_path = std::path::Path::new(&task.pc_path);
+        if let Some(owner) = crate::service::tasks::live_ondemand_owner(db, pc_path).await? {
+            return Err(anyhow!(
+                "该文件夹已用于按需同步（任务 id {}），不能作为普通同步目录：{}（请开启“文件支持按需同步”，或更换目录）",
+                owner,
+                task.pc_path
+            ));
+        }
+        if crate::tasks::ondemand::is_fuse_mount(pc_path) {
+            crate::tasks::ondemand::ownership::recover(pc_path);
+            if crate::tasks::ondemand::is_fuse_mount(pc_path) {
+                return Err(anyhow!(
+                    "目录仍是 FUSE 挂载点，无法启动普通同步：{}",
+                    task.pc_path
+                ));
+            }
+        }
+        // 原按需任务已删除、留下陈旧标记：普通同步接管该目录，标记不再有意义。
+        if crate::tasks::ondemand::ownership::lookup(pc_path).is_some() {
+            let _ = crate::tasks::ondemand::ownership::unregister(pc_path);
         }
 
         let (local_tx, local_rx) = mpsc::channel(4096);
@@ -353,6 +395,7 @@ impl TaskManager {
         let cfg = crate::tasks::ondemand::OnDemandConfig {
             task_id: task.id,
             task_name: task.name.clone(),
+            identifier: task.identifier.clone(),
             mountpoint: std::path::PathBuf::from(&task.pc_path),
             nas_root: task.nas_path.trim_matches('/').to_string(),
             cache_root,

@@ -1,4 +1,4 @@
-"""CLI 与文件管理器共用的有界本地 IPC 客户端，不访问 FUSE。"""
+"""Bounded local IPC client shared by CLI and file manager. Never accesses FUSE."""
 import glob
 import json
 import os

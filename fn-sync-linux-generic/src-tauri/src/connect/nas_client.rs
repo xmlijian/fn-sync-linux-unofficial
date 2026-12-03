@@ -735,7 +735,7 @@ impl NasClient {
         Ok(bytes)
     }
 
-    /// 读取响应体前先校验 HTTP Range，绝不回退成整份 ISO 下载。
+    /// HTTP Range is validated before reading the body. Never fall back to a full ISO download.
     pub async fn read_range(&self, remote: &str, offset: u64, size: usize) -> Result<Vec<u8>> {
         if size == 0 || size > 1024 * 1024 {
             return Err(anyhow!("invalid range size"));

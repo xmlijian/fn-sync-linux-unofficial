@@ -17,7 +17,7 @@ pub trait RemoteOps: Send + Sync + 'static {
     fn mkdir<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<()>>;
     fn remove<'a>(&'a self, paths: &'a [String]) -> BoxFuture<'a, Result<()>>;
     fn rename<'a>(&'a self, path: &'a str, new_name: &'a str) -> BoxFuture<'a, Result<()>>;
-    /// 有界随机读，不把整个文件载入内存。
+    /// Bounded random read without materializing the whole file.
     fn read_range<'a>(
         &'a self,
         _remote: &'a str,
@@ -378,7 +378,7 @@ impl RemoteOps for NasClient {
 // 远端正常应在 1 秒内返回；给到 30 秒会让文件管理器在任何一次网络抖动里
 // 卡住半分钟，用户体感就是“卡死”。10 秒足以覆盖慢速网络与冷启动。
 const OP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-// HTTP 响应体有 30 秒空闲超时；慢速链路下大文件也要能持续推进。
+// HTTP body has a 30s idle timeout; allow large files on slow links to keep progressing.
 const DOWNLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 const UPLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 

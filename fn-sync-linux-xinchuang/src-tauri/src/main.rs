@@ -9,6 +9,12 @@ fn main() {
         let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
         std::process::exit(rt.block_on(fn_sync_client_lib::selftest_ondemand_saved()));
     }
+    // 创建/删除/重建全链路自检（真实 NAS + 真实 FUSE + 真实数据库函数），
+    // 供 scripts/e2e-lifecycle.sh 在装机后回归三条历史缺陷。
+    if args.iter().any(|a| a == "--selftest-lifecycle") {
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        std::process::exit(rt.block_on(fn_sync_client_lib::selftest_lifecycle()));
+    }
     if args.iter().any(|a| a == "--selftest-ondemand-reconnect") {
         let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
         std::process::exit(rt.block_on(fn_sync_client_lib::selftest_ondemand_reconnect()));

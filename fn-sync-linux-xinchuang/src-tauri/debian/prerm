@@ -1,8 +1,39 @@
 #!/bin/sh
-# 升级/卸载前清理早期版本用维护者脚本创建、不归 dpkg 管的插件软链/拷贝。
-# （现在插件已直接作为 deb 文件安装，dpkg 会自行删除。）
+# 升级/卸载前：优雅停止客户端并卸载按需同步挂载，同时清理早期版本遗留的插件软链。
+#
+# 客户端收到 SIGTERM 会走 RunEvent::Exit → stop_all()，主动卸载所有 FUSE 挂载点；
+# 这一步失败（例如进程被 kill -9 或崩溃）时才需要下面的 umount 兜底。
 set -e
 
+PKG=fn-sync-client
+
+# 1) 请求客户端优雅退出，最多等待 8 秒。
+if command -v pkill >/dev/null 2>&1; then
+    pkill -TERM -x "$PKG" 2>/dev/null || true
+    i=0
+    while command -v pgrep >/dev/null 2>&1 && pgrep -x "$PKG" >/dev/null 2>&1 && [ "$i" -lt 16 ]; do
+        sleep 0.5
+        i=$((i + 1))
+    done
+    pkill -KILL -x "$PKG" 2>/dev/null || true
+fi
+
+# 2) 兜底：卸载仍是 fuse.fnsync-ondemand 的挂载点（mountinfo 第 5 列是挂载点，
+#    路径中的空格等以 \040 形式转义，printf '%b' 还原）。
+#    国产化系统 fuse3 覆盖不一致：fusermount3 → fusermount → umount 依次尝试。
+if [ -r /proc/self/mountinfo ]; then
+    awk '$0 ~ /fuse\.fnsync-ondemand/ && $0 ~ / - / { print $5 }' /proc/self/mountinfo 2>/dev/null |
+    while IFS= read -r raw; do
+        [ -n "$raw" ] || continue
+        mp=$(printf '%b' "$raw")
+        fusermount3 -u -z -- "$mp" 2>/dev/null || true
+        fusermount -u -z -- "$mp" 2>/dev/null || true
+        umount -l -- "$mp" 2>/dev/null || true
+    done
+fi
+
+# 3) 清理早期版本用维护者脚本创建、不归 dpkg 管的插件软链/拷贝。
+#    （现在插件已直接作为 deb 文件安装，dpkg 会自行删除。）
 LEGACY_DIRS="/usr/lib/fn-sync-client/peony /usr/lib/fn-sync-client/dde"
 
 for dir in /usr/lib/*-linux-gnu*/peony-extensions; do

@@ -1,4 +1,4 @@
-// 在不可写的 Tauri 桥上运行已发布的 invoke 包装层。
+// Run the shipped invoke wrapper against a non-writable Tauri bridge.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');

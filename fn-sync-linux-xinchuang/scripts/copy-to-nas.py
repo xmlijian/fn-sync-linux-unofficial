@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""使用本客户端已保存的 OAuth 会话复制产物，并通过下载校验 SHA-256。"""
+"""Copy verified artifacts using this client's saved OAuth session; verify SHA-256 by download."""
 import argparse
 import base64
 import hashlib
@@ -113,7 +113,7 @@ class Session:
         })
         with urllib.request.urlopen(req, context=self.context, timeout=120) as response:
             response.read()
-        # 大文件上传可能先出现在列表里，此时下载元数据尚未就绪。
+        # Large uploads may be listed before their download metadata is ready.
         deadline = time.monotonic() + 30
         while True:
             info = self.rpc({'req': 'file.download', 'files': [remote]})
@@ -147,7 +147,7 @@ def main():
     account = db.execute('SELECT * FROM nas_accounts WHERE address=? ORDER BY id DESC LIMIT 1', (args.address,)).fetchone()
     if account is None:
         raise SystemExit('No saved account for requested NAS')
-    # 要求目标目录是已配置的同步文件夹。
+    # Require the destination to be an existing configured sync folder.
     tasks = db.execute('SELECT nas_path FROM tasks WHERE nas_acc_id=?', (account['id'],)).fetchall()
     if args.folder.strip('/') not in [row['nas_path'].strip('/') for row in tasks]:
         raise SystemExit('Destination does not match a configured sync folder')

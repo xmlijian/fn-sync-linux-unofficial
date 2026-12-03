@@ -4,6 +4,12 @@ use anyhow::{Context, Result};
 use std::path::PathBuf;
 
 pub fn app_data_dir() -> Result<PathBuf> {
+    // 允许用环境变量指定数据目录：打包测试/自动化需要隔离真实用户数据。
+    if let Some(dir) = std::env::var_os("FN_SYNC_APP_DATA_DIR") {
+        let dir = PathBuf::from(dir);
+        std::fs::create_dir_all(&dir)?;
+        return Ok(dir);
+    }
     let base = dirs::data_local_dir().context("no local data dir")?;
     let dir = base.join("fn-sync-client");
     std::fs::create_dir_all(&dir)?;

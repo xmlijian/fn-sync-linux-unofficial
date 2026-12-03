@@ -1,4 +1,4 @@
-// 比对已发布 UI 的调用与 Rust 命令参数。不启动应用、不访问 NAS。
+// Compare shipped UI calls with Rust command arguments. No app or NAS access.
 const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');

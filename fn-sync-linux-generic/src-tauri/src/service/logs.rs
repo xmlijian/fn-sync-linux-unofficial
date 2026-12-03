@@ -14,7 +14,7 @@ pub const ACTION_EXCEPTION: i64 = 5;
 pub const ACTION_META_CREATE: i64 = 6;
 pub const ACTION_MOVE: i64 = 7;
 
-// 状态
+// status
 pub const STATUS_FAILED: i64 = 0;
 pub const STATUS_SUCCESS: i64 = 1;
 
@@ -131,7 +131,7 @@ pub async fn add_log(pool: &SqlitePool, log: NewLog<'_>) -> Result<i64> {
     Ok(id)
 }
 
-/// 导出只写入同步记录，绝不包含账号凭据。
+/// Stream only sync records into the export; never include account credentials.
 pub async fn export_records(pool: &SqlitePool, destination: &std::path::Path) -> Result<u64> {
     use futures_util::TryStreamExt;
     use tokio::io::AsyncWriteExt;

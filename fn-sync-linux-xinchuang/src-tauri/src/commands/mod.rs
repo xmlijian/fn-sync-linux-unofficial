@@ -11,7 +11,7 @@ fn db(state: &AppState) -> &sqlx::SqlitePool {
     &state.db
 }
 
-// ---------- NAS 账号 ----------
+// ---------- nas_accounts ----------
 
 #[tauri::command]
 pub async fn add_nas_account(
@@ -119,14 +119,38 @@ pub async fn delete_nas_account(state: State<'_, AppState>, id: i64) -> Result<(
         .map_err(|e| e.to_string())
 }
 
-// ---------- 任务 ----------
+// ---------- tasks ----------
 
 #[tauri::command]
 pub async fn add_task(state: State<'_, AppState>, task: TaskCreate) -> Result<i64, String> {
     let id = tasks::add_task(db(&state), &task)
         .await
         .map_err(|e| e.to_string())?;
-    // 官方界面随后提交目录排除列表；收到完整配置后再启动，避免先同步被排除目录。
+    // 普通同步等官方界面随后提交目录排除列表再启动，避免先同步被排除目录。
+    //
+    // 按需同步必须在这里就启动：挂载只建立视图、不下载内容，不存在“先同步了排除目录”
+    // 的问题；反之若靠界面后续的 save_folder_filter_paths 间接启动，一旦用户跳过
+    // “规则设置”步骤（前端该调用被 conditional 短路），任务就停在 status=0，
+    // 既不挂载也不运行，界面却显示同步中。
+    if task.open_cloud == 1 {
+        if let Some(t) = tasks::get_task_by_id(db(&state), id)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            if let Some(acc) = nas_account::get_nas_account_by_id(db(&state), t.nas_acc_id)
+                .await
+                .map_err(|e| e.to_string())?
+            {
+                state
+                    .task_manager
+                    .lock()
+                    .await
+                    .start_task(&state.db, id, &acc)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
     Ok(id)
 }
 
@@ -193,8 +217,8 @@ pub async fn delete_task(state: State<'_, AppState>, id: i64) -> Result<(), Stri
     tasks::delete_task(db(&state), id)
         .await
         .map_err(|e| e.to_string())?;
-    // 删除任务时保留缓存。元数据缺失或过期并不能证明
-    // 本地写入都已到达 NAS，且已分离的回调可能仍在收尾。
+    // Keep cache on task deletion. A missing/stale metadata file cannot prove that
+    // all local writes reached the NAS, and detached callbacks may still be draining.
     tracing::info!(task_id=id, "task removed; local on-demand cache retained for recovery");
 
     Ok(())
@@ -332,7 +356,7 @@ pub async fn validate_app_name(state: State<'_, AppState>, name: String) -> Resu
     tasks::validate_app_name(&name).map_err(|e| e.to_string())
 }
 
-// ---------- 日志 ----------
+// ---------- logs ----------
 
 #[tauri::command]
 pub async fn query_logs(
@@ -393,7 +417,7 @@ pub async fn get_completed_items(
     serde_json::to_value(rows).map_err(|e| e.to_string())
 }
 
-// ---------- 系统表 / 应用 ----------
+// ---------- system_table / app ----------
 
 #[tauri::command]
 pub async fn get_all_system_table(state: State<'_, AppState>) -> Result<Value, String> {
@@ -542,11 +566,17 @@ pub async fn get_own_pid() -> u32 {
 
 #[tauri::command]
 pub async fn app_quit(app: tauri::AppHandle) {
-    app.exit(0);
+    // 必须先卸载按需挂载：Tauri 1 的 app.exit() 是 std::process::exit 的薄封装，
+    // 不会触发 RunEvent::Exit，直接退会留下“传输端点尚未连接”的死挂载。
+    crate::stop_all_tasks(&app).await;
+    crate::exit_now(0);
 }
 
 #[tauri::command]
 pub async fn app_restart(app: tauri::AppHandle) {
+    // 同理：restart 会 exec 新进程，旧进程的挂载点必须先卸载，
+    // 否则新进程启动时遇到的是死挂载（recover 能兜住，但没必要让它兜）。
+    crate::stop_all_tasks(&app).await;
     app.restart();
 }
 
@@ -759,8 +789,14 @@ pub async fn is_path_sync_root_command(
     let all = tasks::get_all_tasks(db(&state))
         .await
         .map_err(|e| e.to_string())?;
-    let path = std::path::Path::new(&path);
-    Ok(all.iter().any(|t| path == std::path::Path::new(&t.pc_path)))
+    // 规范化比较：`A`、`A/`、软链、`~` 展开都应视为同一目录，
+    // 否则前端会在“下一步”放行，直到 add_task 才报“路径已被共享”。
+    // 注意：这里只比对**现存任务**。已被删除但仍带归属标记的目录要允许被重新选为
+    // 按需目录（重装/丢库后的接管场景），由 add_task 的按需校验决定是否接管。
+    let target = crate::tasks::ondemand::ownership::canonical(std::path::Path::new(&path));
+    Ok(all.iter().any(|t| {
+        crate::tasks::ondemand::ownership::canonical(std::path::Path::new(&t.pc_path)) == target
+    }))
 }
 
 #[tauri::command]
@@ -908,16 +944,13 @@ pub async fn open_oauth_window(
         .map_err(|e| format!("oauth window build failed: {e}"))?;
 
     // NAS 页面是 http://127.0.0.1（经代理），无自签证书问题。
-    // 但页面内若加载 NAS 绝对地址的静态资源，仍需要 TLS 豁免。
+    // 但页面内若加载 NAS 绝对地址的静态资源，仍需要 TLS 豁免；
+    // 同时必须关掉 WebGL/硬件加速——NAS 登录页带 WebGL 动效，国产显卡的
+    // X 驱动不提供 GLX fbConfig，WebKit 建上下文时会被 X 服务器拒绝并 abort。
     #[cfg(target_os = "linux")]
     {
-        use webkit2gtk::{TLSErrorsPolicy, WebContextExt as _, WebViewExt as _};
         let _ = win.with_webview(move |platform| {
-            let webview = platform.inner();
-            if let Some(ctx) = webview.web_context() {
-                #[allow(deprecated)]
-                ctx.set_tls_errors_policy(TLSErrorsPolicy::Ignore);
-            }
+            crate::apply_webkit_compat(&platform.inner());
         });
     }
     Ok(())

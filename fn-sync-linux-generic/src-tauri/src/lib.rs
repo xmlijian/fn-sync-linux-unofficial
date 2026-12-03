@@ -127,6 +127,28 @@ pub fn run() {
                     use tauri::Manager;
                     let state = handle.state::<AppState>();
                     if let Ok(tasks) = service::tasks::get_all_tasks(&state.db).await {
+                        // 迁移：给已有的按需任务补写归属标记（旧版本没有标记）。
+                        // 数据库里 open_cloud=1 就是权威归属证据，无论目录是否为空都认领；
+                        // 目录里的内容随后由挂载层移动到备份后接管，不会丢数据。
+                        for task in &tasks {
+                            if task.open_cloud != 1 {
+                                continue;
+                            }
+                            let p = std::path::Path::new(&task.pc_path);
+                            if crate::tasks::ondemand::ownership::lookup(p).is_some() {
+                                continue;
+                            }
+                            let marker = crate::tasks::ondemand::ownership::Marker::new(
+                                task.id,
+                                &task.identifier,
+                                &task.nas_path,
+                            );
+                            if let Err(e) =
+                                crate::tasks::ondemand::ownership::register(p, &marker)
+                            {
+                                tracing::warn!(task_id = task.id, error = %e, "backfill on-demand marker failed");
+                            }
+                        }
                         for task in tasks {
                             if task.status == tasks::actor::status::PAUSED { continue; }
                             if let Ok(Some(acc)) = service::nas_account::get_nas_account_by_id(&state.db, task.nas_acc_id).await {
@@ -146,6 +168,28 @@ pub fn run() {
                     }
                 });
             });
+            // 卸载/升级时 dpkg 的 prerm 会发 SIGTERM；Ctrl-C 发 SIGINT。
+            // 两者都走正常退出路径（RunEvent::Exit → stop_all），卸载所有按需挂载点，
+            // 避免留下“Transport endpoint is not connected”的死挂载。
+            #[cfg(unix)]
+            {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    use tokio::signal::unix::{signal, SignalKind};
+                    let (Ok(mut sigterm), Ok(mut sigint)) = (
+                        signal(SignalKind::terminate()),
+                        signal(SignalKind::interrupt()),
+                    ) else {
+                        return;
+                    };
+                    tokio::select! {
+                        _ = sigterm.recv() => {},
+                        _ = sigint.recv() => {},
+                    }
+                    tracing::info!("termination signal received; shutting down");
+                    handle.exit(0);
+                });
+            }
             setup_tray(app.handle())?;
             // 文件日志（应用数据目录/logs/fn-sync.log）
             // 注意：WorkerGuard 必须存活到进程结束，否则缓冲日志永不落盘。
@@ -178,7 +222,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            // 账号
+            // accounts
             commands::add_nas_account,
             commands::get_all_nas_accounts,
             commands::get_nas_account_by_id,
@@ -188,7 +232,7 @@ pub fn run() {
             commands::update_nas_conn_type_by_id,
             commands::update_nas_account_password,
             commands::delete_nas_account,
-            // 任务
+            // tasks
             commands::add_task,
             commands::get_all_tasks,
             commands::get_task_by_id,
@@ -206,13 +250,13 @@ pub fn run() {
             commands::save_folder_filter_paths,
             commands::get_folder_filter_paths,
             commands::validate_app_name,
-            // 日志
+            // logs
             commands::query_logs,
             commands::get_logs_by_size,
             commands::clear_all_logs,
             commands::get_extended_logs,
             commands::get_completed_items,
-            // 系统
+            // system
             commands::get_all_system_table,
             commands::update_system_table,
             commands::get_app_log_dir,
@@ -226,7 +270,7 @@ pub fn run() {
             commands::get_autostart_state,
             commands::is_webview_debug,
             commands::get_traffic_query,
-            // NAS 连接
+            // nas connect
             commands::connect_nas,
             commands::check_trim_address,
             commands::query_nas_os_edition,
@@ -272,7 +316,7 @@ pub fn run() {
             commands::mdns_stop_browse,
             commands::js_log,
             commands::connect_nas_by_auth,
-            // 局域网发现
+            // mdns
             commands::mdns_discover_devices,
         ])
         .build(tauri::generate_context!())
@@ -798,6 +842,7 @@ pub async fn selftest_ondemand_reconnect() -> i32 {
     let cfg = OnDemandConfig {
         task_id: 0,
         task_name: format!("selftest-rc-{ts}"),
+        identifier: format!("selftest-rc-{ts}"),
         mountpoint: mount_dir.clone(),
         nas_root: nas_dir.clone(),
         cache_root,
@@ -908,6 +953,7 @@ async fn run_ondemand_scenario(nas: std::sync::Arc<connect::nas_client::NasClien
     let cfg = OnDemandConfig {
         task_id: 0,
         task_name: format!("selftest-od-{ts}"),
+        identifier: format!("selftest-od-{ts}"),
         mountpoint: mount_dir.clone(),
         nas_root: nas_dir.clone(),
         cache_root,

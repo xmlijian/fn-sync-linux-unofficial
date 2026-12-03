@@ -1,0 +1,19 @@
+#!/bin/sh
+# 卸载后处理。
+#
+# 关键约定：**任何情况下都不自动删除用户数据**（任务库、账号、按需同步缓存）。
+#   - remove / upgrade：必须保留，否则重装后任务丢失、按需目录无法自动恢复；
+#   - purge：同样保留。用户数据在 ~/.local/share 下、属于用户而非包管理器，
+#     Debian 惯例是不由包脚本触碰家目录；误删会直接造成不可恢复的数据丢失。
+# 需要清理时给出明确的手动命令，由用户自己决定。
+set -e
+
+if [ "$1" = "purge" ]; then
+    echo "fn-sync-client: 用户数据未被删除（任务库/账号/按需缓存）。"
+    echo "  如确需清理，请手动执行："
+    echo "    rm -rf ~/.local/share/fn-sync-client"
+fi
+
+#DEBHELPER#
+
+exit 0

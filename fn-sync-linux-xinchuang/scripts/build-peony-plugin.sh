@@ -20,7 +20,16 @@ docker exec -e ROOT="$ROOT" build-xc-arm64 bash -lc '
 set -e
 export PATH=/usr/local/bin:/usr/bin:/bin:$PATH
 
+# 精简构建镜像只装了 gcc 交叉编译器，插件是 C++，需要 g++。
+command -v aarch64-linux-gnu-g++ >/dev/null || \
+    apt-get install -y --no-install-recommends g++-aarch64-linux-gnu >/dev/null 2>&1
+command -v curl >/dev/null || \
+    apt-get install -y --no-install-recommends curl >/dev/null 2>&1
+
 QT=/opt/kylin-plugin/qt512
+# moc 要在宿主机（x86_64）上跑，所以单独取一份 amd64 的 qtbase5-dev-tools。
+# 不能直接用容器自带的 /usr/lib/qt5/bin/moc：精简镜像里没有 Qt 开发包。
+QT_X86=/opt/kylin-plugin/qt512-x86
 PE=/opt/kylin-plugin/peony
 QTV="5.12.12+dfsg-0kylin1k1.71update6fix0.1"
 REPO="http://archive.kylinos.cn/kylin/KYLIN-ALL/pool/main"
@@ -41,6 +50,8 @@ fetch_deb "$REPO/q/qtbase-opensource-src/qtbase5-dev_${QTV}_arm64.deb" "$QT"
 for p in libqt5core5a libqt5gui5 libqt5widgets5 libqt5network5; do
     fetch_deb "$REPO/q/qtbase-opensource-src/${p}_${QTV}_arm64.deb" "$QT"
 done
+# moc 本体：与上面同一版本的 amd64 包（moc 产出的是架构无关的 C++）
+fetch_deb "$REPO/q/qtbase-opensource-src/qtbase5-dev-tools_${QTV}_amd64.deb" "$QT_X86"
 # Peony 3.20.4 接口头文件与运行时库（链接用）
 PV="3.20.4.14-0k3.13update1.7"
 fetch_deb "$REPO/p/peony/libpeony-dev_${PV}_arm64.deb" "$PE"
@@ -56,9 +67,10 @@ INCLUDES="-I$SRC -I$PE/usr/include/peony-qt -I$QTINC -I$QTINC/QtCore -I$QTINC/Qt
 CXX="aarch64-linux-gnu-g++ -std=c++14 -O2 -fPIC -Wall -Wextra -Wno-unused-parameter $INCLUDES"
 LDFLAGS="-shared -Wl,-rpath-link=$QT/usr/lib/aarch64-linux-gnu -Wl,-rpath-link=$PE/usr/lib/aarch64-linux-gnu -L$QT/usr/lib/aarch64-linux-gnu -L$PE/usr/lib/aarch64-linux-gnu -lQt5Widgets -lQt5Gui -lQt5Network -lQt5Core"
 
-# moc：使用容器内 moc 生成元对象（含插件元数据段）。
-# buster 的 moc 是 qtchooser 包装，直接用真实路径。
-MOC=/usr/lib/qt5/bin/moc
+# moc：使用与编译头文件同版本（5.12.12）的 amd64 版 moc，在宿主机上生成元对象。
+MOC="$QT_X86/usr/lib/qt5/bin/moc"
+[ -x "$MOC" ] || MOC=$(find "$QT_X86" -name moc -type f | head -1)
+"$MOC" -v 2>&1 | head -1
 $MOC $INCLUDES -o "$B/moc_status.cpp"        "$SRC/fnsync_status_client.h"
 $MOC $INCLUDES -o "$B/moc_menu_plugin.cpp"   "$SRC/fnsync_menu_plugin.h"
 $MOC $INCLUDES -o "$B/moc_provider.cpp"      "$SRC/fnsync_emblem_provider.h"

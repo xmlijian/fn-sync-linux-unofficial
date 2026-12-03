@@ -60,7 +60,8 @@ open = "5"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # v1 生态使用 webkit2gtk 0.18（GTK3 + libsoup2 绑定），与目标系统 libwebkit2gtk-4.0-37 2.38.6 匹配
-webkit2gtk = { version = "0.18", features = ["v2_10"] }
+# v2_16：HardwareAccelerationPolicy（国产 GPU 上必须关掉硬件加速，见 lib.rs apply_webkit_compat）
+webkit2gtk = { version = "0.18", features = ["v2_10", "v2_16"] }
 # 按需同步：FUSE3 用户态挂载。
 # default-features = false → 使用 fuser 的纯 Rust 挂载实现：
 #   · 构建期不链接 libfuse3（目标机无需 libfuse3-3 运行库）
@@ -127,14 +128,22 @@ merge-assets.append = [
     ["../plugins/peony/build/libfnsync-peony-emblem.so", "usr/lib/aarch64-linux-gnu/peony-extensions/", "644"],
 ]
 
-# UOS/DDE 变体（amd64）：附带 DDE 文件管理器扩展（右键菜单 + 状态角标）。
+# x86_64 变体：同一份包同时带 DDE（UOS）和 Peony（麒麟）两种文件管理器扩展。
 #   ./build-docker.sh   # 内部会先跑 scripts/build-dde-plugin.sh，再用该变体打包
+#
+# 为什么两种都带：x86_64 上既有 UOS（DDE，libdfm-extension 接口）也有麒麟
+# （Peony，libpeony 接口），两者的目录和接口都不同。以前只带 DDE，麒麟 x86_64
+# 上右键菜单和状态角标完全不生效（实测 139 麒麟 V10 SP1 + Peony 3.25）。
+# 两个文件管理器各自扫描自己的目录，装错了也只是一份多余的 .so，不会被加载。
 #
 # 注意 DDE 的扩展扫描器不跟随软链（实测软链 .so 不会被加载），必须装真实文件，
 # 所以这里同样直接写死 x86_64 的 multiarch 目录。
 [package.metadata.deb.variants.dde]
 name = "fn-sync-client"
-recommends = "libdfm-extension"
+recommends = "libdfm-extension | libpeony3"
 merge-assets.append = [
     ["../plugins/dde/build/libfnsync-dde.so", "usr/lib/x86_64-linux-gnu/dde-file-manager/plugins/extensions/", "644"],
+    # 麒麟 x86_64 用 Peony，见上面说明。用 scripts/build-peony-plugin-x86.sh 构建。
+    ["../plugins/peony/build-x86_64/libfnsync-peony-menu.so", "usr/lib/x86_64-linux-gnu/peony-extensions/", "644"],
+    ["../plugins/peony/build-x86_64/libfnsync-peony-emblem.so", "usr/lib/x86_64-linux-gnu/peony-extensions/", "644"],
 ]

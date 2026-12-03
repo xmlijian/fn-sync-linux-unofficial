@@ -4,6 +4,7 @@
 **/dist/
 **/src-tauri/gen/
 **/plugins/*/build/
+**/plugins/*/build-x86_64/
 **/artifacts/
 
 # 安装包与压缩包

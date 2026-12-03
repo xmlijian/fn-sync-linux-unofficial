@@ -586,7 +586,7 @@ impl Shared {
         let _ = self.notify_tx.try_send(NotifyMsg::Inode { ino });
         // 状态事件：Nautilus 扩展订阅 control.sock 后据此立即刷新角标。
         let _ = self.state_tx.send(());
-        // UI 直接读取守护进程状态，绝不重新进入 FUSE 挂载点操作文件。
+        // UI consumes daemon status directly; never re-enter the FUSE mount to touch files.
     }
 
     /// 远端列出目录（带 TTL 缓存与离线回退）。
@@ -1137,7 +1137,7 @@ impl Shared {
         }
     }
 
-    /// resize 与回填/上传串行化；非零截断时保留原有字节。
+    /// Serialize resize with hydration/upload; preserve old bytes for nonzero truncation.
     pub async fn resize_content(&self, ino: u64, size: u64) -> Result<()> {
         if size > 0 {
             self.hydrate(ino).await?;
@@ -1185,9 +1185,9 @@ impl Shared {
         Ok(())
     }
 
-    /// 以有界范围读取干净的大占位文件。用户显式释放本地内容后，
-    /// 文件管理器的 MIME 探测绝不能真正生成数 GB 文件。
-    /// 这些范围只是有界内存缓存，不改变文件已下载状态。
+    /// Read clean large placeholders in bounded ranges. File manager MIME probes must
+    /// never materialize multi-GB files after the user explicitly freed local content.
+    /// Ranges are only a bounded memory cache and do not change the downloaded state.
     pub async fn read_placeholder(&self, ino: u64, offset: u64, size: u32) -> Result<Vec<u8>> {
         // 不抢按文件的缓存锁：range 读取只访问远端，从不写本地缓存文件。
         // hydrate（整文件下载）会把同一把锁持有到下载结束；此前这里只等 1 秒，
@@ -1255,7 +1255,7 @@ impl Shared {
             node.rel.clone()
         };
         let lock = self.cache.lock_for(&rel);
-        // 同一文件的多个读取者异步等待同一次回填；停止时唤醒全部等待者。
+        // Same-file readers await one hydration asynchronously; stop wakes all waiters.
         let _guard = tokio::select! {
             guard = lock.lock() => guard,
             _ = self.wait_stopping() => anyhow::bail!("挂载正在停止"),
@@ -1610,7 +1610,7 @@ impl Shared {
         self.dir_cache.remove(&parent);
     }
 
-    // ---------- 工作线程 ----------
+    // ---------- worker ----------
 
     /// 后台 worker：补传脏文件、执行删除、root 远端差异推送、缓存淘汰。
     pub async fn worker(self: Arc<Self>) {
@@ -2004,7 +2004,7 @@ impl Shared {
             .cache
             .plan_eviction(&|rel| self.is_pinned(rel), &|rel| self.is_in_use(rel))
         {
-            // 选中仅为参考，需在与下载/上传相同的锁下重新校验。
+            // Selection is advisory; recheck under the same lock as downloads/uploads.
             if let Err(error) = self.release(&rel) {
                 tracing::debug!(%rel, %error, "cache eviction deferred");
             }
@@ -2453,7 +2453,7 @@ impl Filesystem for OnDemandFs {
             })
             .unwrap_or(false);
         let pid = req.pid();
-        // 等待同一文件不会占用操作系统工作线程。
+        // Waiting for the same file never occupies an OS worker thread.
         let Ok(slot) = shared.read_slots.clone().try_acquire_owned() else {
             reply.error(libc::EAGAIN);
             return;
@@ -3660,6 +3660,7 @@ mod hydration_read_tests {
             OnDemandConfig {
                 task_id: 1,
                 task_name: "hydration-read".into(),
+                identifier: "hydration-read-id".into(),
                 mountpoint: tmp.path().join("mount"),
                 nas_root: "root".into(),
                 cache_root: tmp.path().join("cache"),

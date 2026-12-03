@@ -17,6 +17,7 @@
 pub mod cache;
 pub mod control;
 pub mod fs;
+pub mod ownership;
 pub mod remote;
 
 use anyhow::{anyhow, Result};
@@ -34,6 +35,8 @@ pub const DEFAULT_CACHE_LIMIT_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 pub struct OnDemandConfig {
     pub task_id: i64,
     pub task_name: String,
+    /// 任务 identifier（NAS 共享标识），用于写入归属标记。
+    pub identifier: String,
     /// 挂载点（即任务的 pc_path）
     pub mountpoint: PathBuf,
     /// NAS 侧根目录，如 `vol2/1000/下载/xxx`
@@ -79,19 +82,57 @@ impl OnDemandMount {
                 cfg.mountpoint.display()
             ));
         }
+        // 归属冲突：目录已登记给另一个任务，不能抢占。
+        if let Some(marker) = ownership::lookup(&cfg.mountpoint) {
+            if marker.task_id > 0 && marker.task_id != cfg.task_id {
+                return Err(anyhow!(
+                    "该电脑文件夹已被其它同步任务占用：{}（任务 id {}）",
+                    cfg.mountpoint.display(),
+                    marker.task_id
+                ));
+            }
+        }
         recover_stale_mount(&cfg.mountpoint);
         if is_fuse_mount(&cfg.mountpoint) {
             return Err(anyhow!("旧挂载尚未释放，拒绝重复挂载"));
         }
         // 挂载点必须是空目录（与官方 macOS 的 CloudStorage 目录语义一致）：
         // fuse 不允许挂在非空目录上，硬挂也会把原有文件全部遮蔽，用户会以为文件丢了。
-        // 创建/开启按需同步时已提前校验；这里是兜底（例如用户先建好任务再往目录里放文件）。
-        if let Ok(mut entries) = std::fs::read_dir(&cfg.mountpoint) {
-            if entries.next().is_some() {
-                return Err(anyhow!(
-                    "按需同步要求电脑文件夹为空：{}（请清空该文件夹，或新建一个空文件夹后再选择）",
-                    cfg.mountpoint.display()
-                ));
+        // 但如果这个目录**确认是我们自己的按需目录**（带归属标记），里面的文件只可能是
+        // 上次卸载/崩溃/被普通同步污染后留下的副本：移动到同级备份目录后继续挂载，
+        // 既不丢数据，也不会因为“重装后目录非空”而永久失效。
+        let marker_in_place = ownership::lookup(&cfg.mountpoint)
+            .map(|m| m.task_id == 0 || m.task_id == cfg.task_id)
+            .unwrap_or(false);
+        match ownership::entries(&cfg.mountpoint) {
+            Ok(names) if !names.is_empty() => {
+                if marker_in_place {
+                    let backup = ownership::set_aside(&cfg.mountpoint)?;
+                    tracing::warn!(
+                        mountpoint = %cfg.mountpoint.display(),
+                        backup = %backup.display(),
+                        "on-demand mountpoint held leftover files; moved aside before mounting"
+                    );
+                } else {
+                    return Err(not_empty_error(&cfg.mountpoint));
+                }
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                // 死挂载的 ENOTCONN 等：再回收一次后复判，避免把 IO 错误当成“非空”。
+                tracing::warn!(
+                    mountpoint = %cfg.mountpoint.display(),
+                    error = %e,
+                    "read mountpoint failed; attempting recovery"
+                );
+                recover_stale_mount(&cfg.mountpoint);
+                if is_fuse_mount(&cfg.mountpoint) {
+                    return Err(anyhow!("旧挂载尚未释放，拒绝重复挂载"));
+                }
+                if !ownership::entries(&cfg.mountpoint).map(|v| v.is_empty()).unwrap_or(true) {
+                    return Err(not_empty_error(&cfg.mountpoint));
+                }
             }
         }
         if let Err(e) = std::fs::create_dir_all(&cfg.mountpoint) {
@@ -99,6 +140,15 @@ impl OnDemandMount {
                 mountpoint = %cfg.mountpoint.display(),
                 error = %e,
                 "create mountpoint failed (may be a busy fuse mount)"
+            );
+        }
+        // 目录已经确认可用：落盘归属标记，保证卸载/重装/丢库后仍能认出它。
+        let marker = ownership::Marker::new(cfg.task_id, &cfg.identifier, &cfg.nas_root);
+        if let Err(e) = ownership::register(&cfg.mountpoint, &marker) {
+            tracing::warn!(
+                mountpoint = %cfg.mountpoint.display(),
+                error = %e,
+                "register on-demand mountpoint failed"
             );
         }
         // worker 线程数不要压得太紧：FUSE 回调的 block_on、下载、上传都会占用
@@ -258,7 +308,7 @@ impl OnDemandMount {
                 }
             }
         }
-        // 在其它任务重新挂载前，确认已从当前挂载命名空间移除。
+        // Confirm removal from this mount namespace before another task can remount.
         recover_stale_mount(&self.cfg.mountpoint);
         // tokio Runtime 不能在异步上下文中 drop；挪到独立线程释放。
         // drop(rt) 会等待 worker 线程退出：若有 block_on 中的回调仍卡着，
@@ -318,13 +368,20 @@ fn escape_mount_path(p: &str) -> String {
         .collect()
 }
 
+fn not_empty_error(mountpoint: &std::path::Path) -> anyhow::Error {
+    anyhow!(
+        "按需同步要求电脑文件夹为空：{}（请清空该文件夹，或新建一个空文件夹后再选择）",
+        mountpoint.display()
+    )
+}
+
 /// 回收上次进程异常退出后残留的挂载。
 ///
 /// 必须带超时：`fusermount3 -u -z` 在挂载点仍被其它进程引用时（例如用户终端
 /// 的工作目录就在里面）会**永久卡在 D 状态**，而 `-z` 的“延迟卸载”语义正是
 /// 等所有引用释放。若这里同步等待（`.status()`），应用启动线程会被一起卡死，
 /// 表现为整个客户端无响应。
-fn recover_stale_mount(mountpoint: &std::path::Path) {
+pub(crate) fn recover_stale_mount(mountpoint: &std::path::Path) {
     if !is_fuse_mount(mountpoint) {
         return;
     }
@@ -382,7 +439,7 @@ fn unmount_with_fusermount(
 ///
 /// 用途：区分“自己上次崩溃留下的死挂载”（可以安全回收）和
 /// “另一个客户端实例正在用的挂载”（绝不能抢占）。
-fn control_socket_alive(socket: &std::path::Path) -> bool {
+pub(crate) fn control_socket_alive(socket: &std::path::Path) -> bool {
     use std::io::{BufRead, BufReader, Write};
     let Ok(mut stream) = std::os::unix::net::UnixStream::connect(socket) else {
         return false;
@@ -440,8 +497,8 @@ pub async fn cache_limit_from_settings(db: &sqlx::SqlitePool) -> u64 {
 mod mountinfo_tests {
     use super::mountinfo_has_fuse;
 
-    /// 真实内核输出样本（含 shared 可选字段）。
-    const REAL_LINE: &str = "4184 238 0:160 / /home/user/documents/project \
+    /// 本机真实的一行（用户实际遇到的场景：中文路径 + shared 可选字段）。
+    const REAL_LINE: &str = "4184 238 0:160 / /home/xmlijian/文档/威特文档 \
 rw,nosuid,nodev,relatime shared:1442 - fuse.fnsync-ondemand fn-sync \
 rw,user_id=1000,group_id=1000,default_permissions";
 
@@ -449,7 +506,7 @@ rw,user_id=1000,group_id=1000,default_permissions";
     fn detects_our_fuse_mount() {
         assert!(mountinfo_has_fuse(
             REAL_LINE,
-            "/home/user/documents/project"
+            "/home/xmlijian/文档/威特文档"
         ));
     }
 
@@ -458,19 +515,19 @@ rw,user_id=1000,group_id=1000,default_permissions";
         // 第 5 个字段（1-based）是挂载点，不是 fstype。踩过这个坑：
         // 误把挂载点当 fstype → 残留挂载永远检测不到 → 重启后挂载失败 EEXIST。
         let fields: Vec<&str> = REAL_LINE.split_whitespace().collect();
-        assert_eq!(fields.get(4), Some(&"/home/user/documents/project"));
+        assert_eq!(fields.get(4), Some(&"/home/xmlijian/文档/威特文档"));
         assert!(!fields.get(4).unwrap().starts_with("fuse"));
     }
 
     #[test]
     fn ignores_non_fuse_mount_at_same_path() {
-        let ext4 = "4184 238 8:2 / /home/user/documents/project rw,relatime - ext4 /dev/sda2 rw";
-        assert!(!mountinfo_has_fuse(ext4, "/home/user/documents/project"));
+        let ext4 = "4184 238 8:2 / /home/xmlijian/文档/威特文档 rw,relatime - ext4 /dev/sda2 rw";
+        assert!(!mountinfo_has_fuse(ext4, "/home/xmlijian/文档/威特文档"));
     }
 
     #[test]
     fn ignores_other_paths() {
-        assert!(!mountinfo_has_fuse(REAL_LINE, "/home/user/elsewhere"));
+        assert!(!mountinfo_has_fuse(REAL_LINE, "/home/xmlijian/别处"));
     }
 
     #[test]
@@ -573,11 +630,184 @@ mod mount_tests {
         OnDemandConfig {
             task_id: 1,
             task_name: "test-task".into(),
+            identifier: "test-id".into(),
             mountpoint,
             nas_root: "root".into(),
             cache_root,
             cache_limit_bytes: 1024 * 1024,
         }
+    }
+
+    fn fuse_enabled() -> bool {
+        if std::env::var("FN_SYNC_FUSE_TEST").as_deref() == Ok("1") {
+            true
+        } else {
+            eprintln!("SKIP: set FN_SYNC_FUSE_TEST=1 to run the real mount test");
+            false
+        }
+    }
+
+    async fn od_fixture(
+        tmp: &tempfile::TempDir,
+    ) -> (
+        OnDemandConfig,
+        Arc<FakeNas>,
+        sqlx::SqlitePool,
+        std::path::PathBuf,
+    ) {
+        ownership::isolate_test_data_dir();
+        let mountpoint = tmp.path().join("mnt");
+        std::fs::create_dir_all(&mountpoint).unwrap();
+        let nas = Arc::new(FakeNas::new());
+        nas.seed_dir("root");
+        nas.seed("root/remote.txt", b"remote");
+        let cfg = make_cfg(mountpoint.clone(), tmp.path().join("cache"));
+        let db = database::open_db(&tmp.path().join("db.sqlite"))
+            .await
+            .unwrap();
+        database::migrate(&db).await.unwrap();
+        (cfg, nas, db, mountpoint)
+    }
+
+    /// 卸载/重装：进程退出后目录与标记保留，底层目录为空 → 必须能重新挂载。
+    #[tokio::test]
+    #[ignore = "requires /dev/fuse + fusermount3; run with FN_SYNC_FUSE_TEST=1"]
+    async fn reopen_after_uninstall_mounts_again() {
+        if !fuse_enabled() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let (cfg, nas, db, mountpoint) = od_fixture(&tmp).await;
+        let mount = OnDemandMount::start(
+            cfg.clone(),
+            nas.clone() as Arc<dyn RemoteOps>,
+            db.clone(),
+            FileFilter::from_db(None),
+        )
+        .expect("first mount");
+        assert!(
+            ownership::lookup(&mountpoint)
+                .map(|m| m.task_id == 1)
+                .unwrap_or(false),
+            "marker must be written on mount"
+        );
+        mount.stop().unwrap();
+        // 模拟卸载：进程结束、挂载消失，但目录和标记被保留
+        assert!(!is_fuse_mount(&mountpoint));
+        assert!(ownership::entries(&mountpoint).unwrap().is_empty());
+        // 重装后恢复：同一路径必须能再次挂载
+        let again = OnDemandMount::start(
+            cfg,
+            nas as Arc<dyn RemoteOps>,
+            db,
+            FileFilter::from_db(None),
+        )
+        .expect("reopen after uninstall must mount");
+        assert!(again.is_active());
+        again.stop().unwrap();
+    }
+
+    /// 重装后目录被（旧版本普通同步）灌满：带标记 → 移动到备份后照常挂载。
+    #[tokio::test]
+    #[ignore = "requires /dev/fuse + fusermount3; run with FN_SYNC_FUSE_TEST=1"]
+    async fn polluted_mountpoint_with_marker_is_moved_aside() {
+        if !fuse_enabled() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let (cfg, nas, db, mountpoint) = od_fixture(&tmp).await;
+        let mount = OnDemandMount::start(
+            cfg.clone(),
+            nas.clone() as Arc<dyn RemoteOps>,
+            db.clone(),
+            FileFilter::from_db(None),
+        )
+        .expect("first mount");
+        mount.stop().unwrap();
+        // 模拟“重装后被普通同步写成 NAS 镜像”
+        std::fs::write(mountpoint.join("mirror.txt"), b"nas mirror").unwrap();
+        std::fs::create_dir_all(mountpoint.join("sub")).unwrap();
+        std::fs::write(mountpoint.join("sub/x.txt"), b"x").unwrap();
+
+        let again = OnDemandMount::start(
+            cfg,
+            nas as Arc<dyn RemoteOps>,
+            db,
+            FileFilter::from_db(None),
+        )
+        .expect("must heal instead of rejecting");
+        assert!(again.is_active());
+
+        // 遗留内容被移动到同级备份，而不是删除
+        let leftover = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .find(|p| {
+                p.file_name()
+                    .map(|n| n.to_string_lossy().contains(".fnsync-leftover-"))
+                    .unwrap_or(false)
+            })
+            .expect("leftover backup directory");
+        assert_eq!(
+            std::fs::read(leftover.join("mirror.txt")).unwrap(),
+            b"nas mirror"
+        );
+        assert_eq!(std::fs::read(leftover.join("sub/x.txt")).unwrap(), b"x");
+        again.stop().unwrap();
+    }
+
+    /// 没有归属标记的非空普通目录：仍然拒绝（不能动用户数据）。
+    #[tokio::test]
+    #[ignore = "requires /dev/fuse + fusermount3; run with FN_SYNC_FUSE_TEST=1"]
+    async fn nonempty_dir_without_marker_is_rejected() {
+        if !fuse_enabled() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let (cfg, nas, db, mountpoint) = od_fixture(&tmp).await;
+        std::fs::write(mountpoint.join("user-file.txt"), b"mine").unwrap();
+        let err = OnDemandMount::start(
+            cfg,
+            nas as Arc<dyn RemoteOps>,
+            db,
+            FileFilter::from_db(None),
+        )
+        .err()
+        .expect("non-empty foreign dir must be rejected");
+        assert!(
+            err.to_string().contains("按需同步要求电脑文件夹为空"),
+            "unexpected: {err}"
+        );
+        assert_eq!(
+            std::fs::read(mountpoint.join("user-file.txt")).unwrap(),
+            b"mine",
+            "user data must be untouched"
+        );
+    }
+
+    /// 目录已归属其它任务：拒绝抢占。
+    #[tokio::test]
+    #[ignore = "requires /dev/fuse + fusermount3; run with FN_SYNC_FUSE_TEST=1"]
+    async fn mountpoint_owned_by_other_task_is_rejected() {
+        if !fuse_enabled() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let (cfg, nas, db, mountpoint) = od_fixture(&tmp).await;
+        ownership::register(&mountpoint, &ownership::Marker::new(2, "other", "root")).unwrap();
+        let err = OnDemandMount::start(
+            cfg,
+            nas as Arc<dyn RemoteOps>,
+            db,
+            FileFilter::from_db(None),
+        )
+        .err()
+        .expect("dir owned by another task must be rejected");
+        assert!(
+            err.to_string().contains("已被其它同步任务占用"),
+            "unexpected: {err}"
+        );
     }
 
     #[tokio::test]

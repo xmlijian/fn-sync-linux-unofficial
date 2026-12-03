@@ -107,12 +107,12 @@ wget https://ghproxy.net/https://github.com/xmlijian/fn-sync-linux-unofficial/re
 |---|---|---|
 | `fn-sync-client_0.2.3-20261202_amd64.deb` | 通用版 | Ubuntu / Debian x86_64 |
 | `fn-sync-client_0.2.3-20261202_arm64.deb` | 通用版 | Ubuntu / Debian arm64 |
-| `fn-sync-client-0.2.3-20261202-x86_64.AppImage` | 通用版 | x86_64 便携版 |
-| `fn-sync-client-0.2.3-20261202-aarch64.AppImage` | 通用版 | aarch64 便携版 |
+| `fn-sync-client-0.2.3-20261202-amd64.AppImage` | 通用版 | x86_64 便携版 |
+| `fn-sync-client-0.2.3-20261202-arm64.AppImage` | 通用版 | aarch64 便携版 |
 | `xinchuang_fn-sync-client_0.2.3-20261202_amd64.deb` | 信创版 | UOS 20（x86_64） |
 | `xinchuang_fn-sync-client_0.2.3-20261202_arm64.deb` | 信创版 | 麒麟 V10 SP1（aarch64） |
-| `xinchuang_fn-sync-client-0.2.3-20261202-x86_64.AppImage` | 信创版 | x86_64 便携版 |
-| `xinchuang_fn-sync-client-0.2.3-20261202-aarch64.AppImage` | 信创版 | aarch64 便携版 |
+| `xinchuang_fn-sync-client-0.2.3-20261202-amd64.AppImage` | 信创版 | x86_64 便携版 |
+| `xinchuang_fn-sync-client-0.2.3-20261202-arm64.AppImage` | 信创版 | aarch64 便携版 |
 
 另附 `SHA256SUMS.txt`，下载后在同目录执行 `sha256sum -c SHA256SUMS.txt` 校验完整性，
 走代理下载的文件同样适用。版本号沿用官方客户端版本（`0.2.3`）加构建日期，

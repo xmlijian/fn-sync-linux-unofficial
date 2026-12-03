@@ -11,7 +11,8 @@
 # 不使用 appimagetool/linuxdeploy，直接按 AppImage 规范拼装：
 #   runtime（AppImageKit 官方 release）+ squashfs（mksquashfs）
 #
-# 产物：artifacts/fn-sync-client-<版本号>-<构建日期>-<arch>.AppImage（便携版）
+# 产物：artifacts/fn-sync-client-<版本号>-<构建日期>-amd64|arm64.AppImage（便携版）
+# 文件名用 Debian 架构名，与 deb 保持一致；runtime 文件仍叫 runtime-x86_64 / runtime-aarch64。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -39,8 +40,8 @@ DESKTOP="$ROOT/src-tauri/debian/fn-sync-client.desktop"
 ICON="$ROOT/src-tauri/icons/128x128.png"
 
 build_one() {
-    local arch="$1" binary="$2"
-    echo "==> AppImage $arch"
+    local arch="$1" binary="$2" deb_arch="$3"
+    echo "==> AppImage $deb_arch（runtime $arch）"
     [ -x "$binary" ] || { echo "缺少 $arch 的 release 二进制：$binary（先跑构建脚本）" >&2; exit 2; }
 
     local work
@@ -73,15 +74,15 @@ EOF
     # AppImage 官方 runtime 只认 xz/zlib（不认 squashfs 的 legacy lzma），用 xz。
     mksquashfs "$appdir" "$work/out.squashfs" -comp xz -noappend -no-progress -all-root >/dev/null
 
-    local out="$ROOT/artifacts/fn-sync-client-${VERSION}-${REVISION}-${arch}.AppImage"
+    local out="$ROOT/artifacts/fn-sync-client-${VERSION}-${REVISION}-${deb_arch}.AppImage"
     cat "$CACHE/runtime-$arch" "$work/out.squashfs" > "$out"
     chmod 755 "$out"
     rm -rf "$work"
     echo "    -> $out ($(du -h "$out" | cut -f1))"
 }
 
-build_one x86_64  "$X86_BIN"
-build_one aarch64 "$ARM_BIN"
+build_one x86_64  "$X86_BIN"  amd64
+build_one aarch64 "$ARM_BIN" arm64
 
 echo "==> 产物"
 ls -lh "$ROOT"/artifacts/*.AppImage

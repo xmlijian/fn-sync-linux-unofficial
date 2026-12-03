@@ -1,4 +1,4 @@
-//! 用真实 Tauri 参数反序列化与命令响应，校验 UI 实际使用的调用契约。
+//! Exercise actual Tauri argument deserialization and command responses used by the UI.
 use crate::{commands, AppState};
 use serde_json::{json, Value};
 use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime};
@@ -23,6 +23,7 @@ fn invoke(window: &tauri::WebviewWindow<MockRuntime>, cmd: &str, args: Value) ->
 
 #[test]
 fn ui_task_creation_settings_logs_and_deletion_contracts() {
+    crate::tasks::ondemand::ownership::isolate_test_data_dir();
     let temp = tempfile::tempdir().unwrap();
     let db = tauri::async_runtime::block_on(async {
         let db = crate::service::database::open_db(&temp.path().join("db.sqlite"))
@@ -70,6 +71,9 @@ fn ui_task_creation_settings_logs_and_deletion_contracts() {
         .unwrap();
     let local = temp.path().join("local");
     std::fs::create_dir_all(local.join("中文目录")).unwrap();
+    // 按需同步（open_cloud）要求电脑目录为空；普通同步的 local 目录故意是有内容的。
+    let mount = temp.path().join("mount");
+    std::fs::create_dir_all(&mount).unwrap();
     assert_eq!(
         invoke(&window, "is_path_sync_root_command", json!({"path":local})),
         false
@@ -80,7 +84,7 @@ fn ui_task_creation_settings_logs_and_deletion_contracts() {
     );
     let id=invoke(&window,"add_task",json!({"task":{
         "name":"UI task","address":"test","conn_type":"ip","uuid":"1","identifier":"qa",
-        "mode":"bisynchronous","nas_path":"vol1/1000/test","pc_path":local,"nas_acc_id":0,"open_cloud":true,
+        "mode":"bisynchronous","nas_path":"vol1/1000/test","pc_path":mount,"nas_acc_id":0,"open_cloud":true,
         "filter_rule":{"ignore_dotfiles":1,"enable_ignore_ext":1,"ignore_extensions":"lnk,pst,swp",
             "enable_size_lower":0,"size_lower_bound":"0","enable_size_upper":0,"size_upper_bound":"0"}
     }})).as_i64().unwrap();
@@ -333,4 +337,143 @@ fn saved_sync_logs_are_visible_with_actual_ui_date_payload() {
         "Verified saved sync logs: {total}; first page: {}",
         result["list"].as_array().unwrap().len()
     );
+}
+
+/// 真实端到端：走界面用的同一条 IPC 命令路径，在真实 NAS 上跑
+/// 「创建按需任务 → 删除 → 目录里留下文件 → 重建 → 再删除」。
+///
+/// 这条用例锁死本次两个回归：
+///  1. add_task 必须自己启动按需挂载（不能依赖界面后续调用 save_folder_filter_paths，
+///     否则用户跳过“规则设置”步骤时任务永远停在 status=0，界面显示同步中却不挂载）；
+///  2. 删除任务后重建必须能接管遗留文件，而不是提示“请新建空文件夹”。
+///
+/// 需要真实 NAS，默认忽略：
+///   FN_SYNC_E2E_DB=/tmp/e2e.sqlite FN_SYNC_E2E_NAS_PATH=vol1/1000/x \
+///     cargo test --lib -- --ignored --test-threads=1 ondemand_task_lifecycle
+#[test]
+#[ignore = "needs a real NAS"]
+fn ondemand_task_lifecycle_through_ipc() {
+    use crate::tasks::ondemand::{is_fuse_mount, ownership};
+
+    let db_path = match std::env::var("FN_SYNC_E2E_DB") {
+        Ok(p) => p,
+        Err(_) => {
+            eprintln!("skip: FN_SYNC_E2E_DB not set");
+            return;
+        }
+    };
+    let nas_path = std::env::var("FN_SYNC_E2E_NAS_PATH")
+        .unwrap_or_else(|_| "vol1/1000/威特文档".to_string());
+    ownership::isolate_test_data_dir();
+
+    let db = tauri::async_runtime::block_on(async {
+        let db = crate::service::database::open_db(std::path::Path::new(&db_path))
+            .await
+            .unwrap();
+        crate::service::database::migrate(&db).await.unwrap();
+        db
+    });
+    let (acc_id, address, conn_type, username): (i64, String, String, String) =
+        tauri::async_runtime::block_on(
+            sqlx::query_as(
+                "SELECT id,address,conn_type,username FROM nas_accounts \
+                 WHERE address LIKE '%:%' ORDER BY id LIMIT 1",
+            )
+            .fetch_one(&db),
+        )
+        .expect("no NAS account in FN_SYNC_E2E_DB");
+    // 与界面一致：identifier 由用户名和地址拼出。
+    let identifier = format!("tieren.SyncFile-{username}-{address}");
+    let uuid = format!("e2e-{}", std::process::id());
+    let state = AppState {
+        db,
+        task_manager: tokio::sync::Mutex::new(crate::task_manager::TaskManager::new()),
+        last_auth_result: parking_lot::Mutex::new(None),
+        oauth_proxy: parking_lot::Mutex::new(None),
+        traffic: crate::traffic::TrafficCounter::new(),
+    };
+    let app = mock_builder()
+        .manage(state)
+        .invoke_handler(tauri::generate_handler![
+            commands::add_task,
+            commands::delete_task,
+            commands::get_task_by_id,
+            commands::get_task_status_summary,
+            commands::save_folder_filter_paths
+        ])
+        .build(mock_context(noop_assets()))
+        .unwrap();
+    let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+
+    let parent = tempfile::tempdir().unwrap();
+    let mount_dir = parent.path().join("按需目录");
+    std::fs::create_dir_all(&mount_dir).unwrap();
+    let create = |name: &str| {
+        json!({"task":{
+            "name":name,"address":address,"conn_type":conn_type,"uuid":uuid,
+            "identifier":identifier,"mode":"bisynchronous","nas_path":nas_path,
+            "pc_path":mount_dir,"nas_acc_id":acc_id,"open_cloud":true
+        }})
+    };
+
+    // ① 创建：命令返回时挂载必须已经就绪（这正是之前缺失的行为）
+    let id = invoke(&window, "add_task", create("e2e-按需")).as_i64().unwrap();
+    assert!(
+        is_fuse_mount(&mount_dir),
+        "add_task 返回后应立即挂载，而不是等界面再调 save_folder_filter_paths"
+    );
+    let status = invoke(&window, "get_task_status_summary", json!({"taskId":id}));
+    assert_eq!(status["running"], true, "任务未运行: {status}");
+    eprintln!("① 创建即挂载 OK id={id} status={status}");
+
+    // ①b 界面在“规则设置”里填了排除目录时，会紧接着提交过滤路径并触发 reload
+    // （stop → start）。按需挂载必须能扛住这次重载，不能停掉后再也起不来。
+    invoke(
+        &window,
+        "save_folder_filter_paths",
+        json!({"taskId":id,"folderPaths":["临时","缓存"]}),
+    );
+    assert!(is_fuse_mount(&mount_dir), "提交过滤路径触发 reload 后应仍在挂载");
+    let status = invoke(&window, "get_task_status_summary", json!({"taskId":id}));
+    assert_eq!(status["running"], true, "reload 后任务未运行: {status}");
+    eprintln!("①b 提交过滤路径 reload 后仍挂载 OK status={status}");
+
+    // ② 删除：卸载，但归属标记保留（否则重建后被当成陌生目录）
+    invoke(&window, "delete_task", json!({"id":id}));
+    assert!(!is_fuse_mount(&mount_dir), "删除任务后应卸载");
+    assert!(
+        ownership::lookup(&mount_dir).is_some(),
+        "删除任务必须保留归属标记"
+    );
+    eprintln!("② 删除后已卸载、标记保留 OK");
+
+    // ③ 目录里出现遗留文件后重建：必须接管并移到备份，不能要求用户手清
+    std::fs::write(mount_dir.join("legacy.txt"), b"keep me").unwrap();
+    std::fs::create_dir_all(mount_dir.join("子目录")).unwrap();
+    std::fs::write(mount_dir.join("子目录").join("deep.txt"), b"deep").unwrap();
+    let id2 = invoke(&window, "add_task", create("e2e-按需")).as_i64().unwrap();
+    assert!(is_fuse_mount(&mount_dir), "重建后应重新挂载");
+    let backup = std::fs::read_dir(parent.path())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().contains(".fnsync-leftover-"))
+                .unwrap_or(false)
+        })
+        .expect("遗留文件应被移到 *fnsync-leftover-* 目录");
+    assert_eq!(std::fs::read(backup.join("legacy.txt")).unwrap(), b"keep me");
+    assert_eq!(
+        std::fs::read(backup.join("子目录").join("deep.txt")).unwrap(),
+        b"deep"
+    );
+    eprintln!("③ 重建接管遗留文件 OK id={id2} backup={}", backup.display());
+
+    // ④ 收尾：停掉挂载，避免留下测试实例
+    invoke(&window, "delete_task", json!({"id":id2}));
+    assert!(!is_fuse_mount(&mount_dir));
+    eprintln!("④ 收尾卸载 OK");
 }

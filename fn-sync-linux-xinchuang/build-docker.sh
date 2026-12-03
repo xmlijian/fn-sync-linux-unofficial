@@ -6,7 +6,7 @@
 # 容器只在构建时启动；工具链与 crate 缓存在宿主机 ~/fn-sync-build/xc-x86。
 #
 # 用法:
-#   ./build-docker.sh          # release + deb（含 DDE 插件）
+#   ./build-docker.sh          # release + deb（含 DDE 插件 + 麒麟 Peony 插件）
 #   ./build-docker.sh test     # 先跑单元测试再构建
 #   ./build-docker.sh shell    # 进入容器
 set -euo pipefail
@@ -42,6 +42,17 @@ ensure_dde_plugin() {
   "$ROOT/scripts/build-dde-plugin.sh"
 }
 
+# x86_64 上既有 UOS（DDE）也有麒麟（Peony）：两种扩展都打进同一个包，
+# 缺了 Peony 这份，麒麟 x86_64 上的右键菜单与状态角标不会出现。
+ensure_peony_x86_plugin() {
+  local dir="$ROOT/plugins/peony/build-x86_64"
+  if [ -f "$dir/libfnsync-peony-menu.so" ] && [ -f "$dir/libfnsync-peony-emblem.so" ]; then
+    return 0
+  fi
+  echo "==> 编译麒麟 Peony 插件（x86_64）"
+  "$ROOT/scripts/build-peony-plugin-x86.sh"
+}
+
 case "${1:-build}" in
   shell)
     docker exec -it --user "$UG" "$CONTAINER" bash -c 'export PATH=/opt/cargo/bin:$PATH; cd /project/src-tauri; exec bash'
@@ -51,6 +62,7 @@ case "${1:-build}" in
     ;&
   build)
     ensure_dde_plugin
+    ensure_peony_x86_plugin
     echo "==> cargo build --release"
     run "GIT_HASH=$GIT_HASH cargo build --release"
     echo "==> cargo deb（版本 $REVISION，variant dde）"

@@ -61,7 +61,13 @@ open = "5"
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = { version = "2", features = ["v2_40"] }
 # 按需同步：FUSE3 用户态挂载（纯 Rust 实现，无需 libfuse；运行时依赖系统 fusermount3）
-fuser = { version = "0.15", features = ["abi-7-11", "abi-7-12"] }
+# default-features = false → 使用 fuser 的纯 Rust 挂载实现：
+#   · 构建期不链接 libfuse3。否则二进制会绑定发行版各自的 libfuse3 soname
+#     （22.04 为 libfuse3.so.3，24.04+ 为 libfuse3.so.4），在另一种发行版上直接
+#     报 "error while loading shared libraries" 起不来；
+#   · 运行期先直接 mount(2)，非特权场景回退 fusermount3 / fusermount（fuse3 或 fuse 包提供）。
+# 与信创版保持一致（业务代码相同，挂载实现也不该因发行版而异）。
+fuser = { version = "0.15", default-features = false, features = ["abi-7-11", "abi-7-12"] }
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
@@ -80,10 +86,13 @@ strip = true
 [package.metadata.deb]
 maintainer = "fn-sync linux port"
 copyright = "Use of this software is for interoperability research"
-depends = "$auto, libwebkit2gtk-4.1-0, libgtk-3-0, libayatana-appindicator3-1, fuse3"
-# 文件管理器角标与右键菜单由 Nautilus 的 Python 扩展实现，Ubuntu 默认不装
-# python3-nautilus。缺失时只影响角标/菜单，不影响同步，故用 Recommends。
+# prerm：卸载/升级前优雅停止客户端并卸载按需同步挂载；
+# postrm：仅 purge 时清理用户数据（remove/upgrade 保留，保证重装后自动恢复）。
+maintainer-scripts = "debian"
+# 文件管理器角标与右键菜单由 Nautilus 的 Python 扩展实现（扩展脚本随 deb 安装），
+# Ubuntu 默认不装 python3-nautilus。缺失时只影响角标/菜单，不影响同步，故用 Recommends。
 recommends = "python3-nautilus"
+depends = "$auto, libwebkit2gtk-4.1-0, libgtk-3-0, libayatana-appindicator3-1, fuse3"
 section = "utils"
 priority = "optional"
 extended-description = """\

@@ -18,8 +18,8 @@ REVISION="${REVISION:-$(date +%Y%m%d)}"
 
 X86_DEB="$BUILD_ROOT/xc-x86/target/debian/fn-sync-client_${VERSION}-${REVISION}_amd64.deb"
 ARM_DEB="$BUILD_ROOT/xc-arm64/target/debian/fn-sync-client_${VERSION}-${REVISION}_arm64.deb"
-X86_APPIMAGE="$ROOT/artifacts/fn-sync-client-${VERSION}-${REVISION}-x86_64.AppImage"
-ARM_APPIMAGE="$ROOT/artifacts/fn-sync-client-${VERSION}-${REVISION}-aarch64.AppImage"
+X86_APPIMAGE="$ROOT/artifacts/fn-sync-client-${VERSION}-${REVISION}-amd64.AppImage"
+ARM_APPIMAGE="$ROOT/artifacts/fn-sync-client-${VERSION}-${REVISION}-arm64.AppImage"
 
 mkdir -p "$OUT"
 
@@ -29,8 +29,8 @@ find "$OUT" -maxdepth 1 -type f \( -name 'xinchuang_fn-sync-client*' -o -name 'f
 pairs=(
     "$X86_DEB:xinchuang_fn-sync-client_${VERSION}-${REVISION}_amd64.deb"
     "$ARM_DEB:xinchuang_fn-sync-client_${VERSION}-${REVISION}_arm64.deb"
-    "$X86_APPIMAGE:xinchuang_fn-sync-client-${VERSION}-${REVISION}-x86_64.AppImage"
-    "$ARM_APPIMAGE:xinchuang_fn-sync-client-${VERSION}-${REVISION}-aarch64.AppImage"
+    "$X86_APPIMAGE:xinchuang_fn-sync-client-${VERSION}-${REVISION}-amd64.AppImage"
+    "$ARM_APPIMAGE:xinchuang_fn-sync-client-${VERSION}-${REVISION}-arm64.AppImage"
 )
 for pair in "${pairs[@]}"; do
     src="${pair%%:*}"

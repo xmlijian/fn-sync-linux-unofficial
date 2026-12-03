@@ -23,6 +23,32 @@ pub const GIT_HASH: &str = env!("GIT_HASH");
 static LOG_GUARD: std::sync::OnceLock<tracing_appender::non_blocking::WorkerGuard> =
     std::sync::OnceLock::new();
 
+/// 退出前停止所有任务，把按需同步的 FUSE 挂载点卸载干净。
+///
+/// Tauri 1.8 的 `AppHandle::exit()` 实现是 `cleanup_before_exit()` +
+/// `std::process::exit()`，**不会触发 `RunEvent::Exit`**，所以把 stop_all 放在
+/// RunEvent::Exit 里对“点退出/收到 SIGTERM”无效——挂载点会变成死挂载
+/// （目录报“传输端点尚未连接”，重装后首启还会先撞到它）。凡是主动退出都必须走这里。
+pub(crate) async fn stop_all_tasks(handle: &tauri::AppHandle) {
+    let state = handle.state::<AppState>();
+    state.task_manager.lock().await.stop_all().await;
+}
+
+/// 立即结束进程。
+///
+/// 不能直接用 `std::process::exit`：在 UOS 20 / DDE 上，进程退出阶段
+/// libayatana-appindicator（以及 WebKit 的 atexit 钩子）会 `abort()`，
+/// 表现为每次退出都 SIGABRT + core dump（日志里只剩“正在退出”，
+/// 后面的卸载逻辑全部丢失）。`_exit` 跳过 C 运行库的退出处理，代价只是
+/// 需要自己给日志留一点落盘时间。
+pub(crate) fn exit_now(code: i32) -> ! {
+    use std::io::Write;
+    let _ = std::io::stderr().flush();
+    // non_blocking 日志由后台线程写出，给它一点时间把最后几条刷出去。
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    unsafe { libc::_exit(code) }
+}
+
 pub struct AppState {
     pub db: sqlx::SqlitePool,
     pub task_manager: tokio::sync::Mutex<TaskManager>,
@@ -94,6 +120,13 @@ pub fn run() {
             #[cfg(target_os = "linux")]
             setup_linux_tls_policy();
 
+            // 主窗口在 setup 之前就已创建，这里补上逐窗口的兼容设置
+            // （关闭 WebGL/硬件加速，否则国产显卡上整窗全白）。
+            #[cfg(target_os = "linux")]
+            if let Some(win) = app.get_window("main") {
+                let _ = win.with_webview(|platform| apply_webkit_compat(&platform.inner()));
+            }
+
             // 自检模式：验证 webview 能加载自签证书的 HTTPS 页面。
             // 用法: fn-sync-client --selftest-url https://127.0.0.1:5667/c/oauth
             if let Some(url) = selftest_url() {
@@ -111,6 +144,28 @@ pub fn run() {
                     use tauri::Manager;
                     let state = handle.state::<AppState>();
                     if let Ok(tasks) = service::tasks::get_all_tasks(&state.db).await {
+                        // 迁移：给已有的按需任务补写归属标记（旧版本没有标记）。
+                        // 数据库里 open_cloud=1 就是权威归属证据，无论目录是否为空都认领；
+                        // 目录里的内容随后由挂载层移动到备份后接管，不会丢数据。
+                        for task in &tasks {
+                            if task.open_cloud != 1 {
+                                continue;
+                            }
+                            let p = std::path::Path::new(&task.pc_path);
+                            if crate::tasks::ondemand::ownership::lookup(p).is_some() {
+                                continue;
+                            }
+                            let marker = crate::tasks::ondemand::ownership::Marker::new(
+                                task.id,
+                                &task.identifier,
+                                &task.nas_path,
+                            );
+                            if let Err(e) =
+                                crate::tasks::ondemand::ownership::register(p, &marker)
+                            {
+                                tracing::warn!(task_id = task.id, error = %e, "backfill on-demand marker failed");
+                            }
+                        }
                         for task in tasks {
                             if task.status == tasks::actor::status::PAUSED { continue; }
                             if let Ok(Some(acc)) = service::nas_account::get_nas_account_by_id(&state.db, task.nas_acc_id).await {
@@ -130,6 +185,30 @@ pub fn run() {
                     }
                 });
             });
+            // 卸载/升级时 dpkg 的 prerm 会发 SIGTERM；Ctrl-C 发 SIGINT。
+            // 两者都走正常退出路径（RunEvent::Exit → stop_all），卸载所有按需挂载点，
+            // 避免留下“Transport endpoint is not connected”的死挂载。
+            #[cfg(unix)]
+            {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    use tokio::signal::unix::{signal, SignalKind};
+                    let (Ok(mut sigterm), Ok(mut sigint)) = (
+                        signal(SignalKind::terminate()),
+                        signal(SignalKind::interrupt()),
+                    ) else {
+                        return;
+                    };
+                    tokio::select! {
+                        _ = sigterm.recv() => {},
+                        _ = sigint.recv() => {},
+                    }
+                    tracing::info!("termination signal received; shutting down");
+                    crate::stop_all_tasks(&handle).await;
+                    tracing::info!("all tasks stopped; exiting");
+                    crate::exit_now(0);
+                });
+            }
             setup_tray(&app.handle())?;
             // 文件日志（应用数据目录/logs/fn-sync.log）
             // 注意：WorkerGuard 必须存活到进程结束，否则缓冲日志永不落盘。
@@ -162,7 +241,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            // 账号
+            // accounts
             commands::add_nas_account,
             commands::get_all_nas_accounts,
             commands::get_nas_account_by_id,
@@ -172,7 +251,7 @@ pub fn run() {
             commands::update_nas_conn_type_by_id,
             commands::update_nas_account_password,
             commands::delete_nas_account,
-            // 任务
+            // tasks
             commands::add_task,
             commands::get_all_tasks,
             commands::get_task_by_id,
@@ -190,13 +269,13 @@ pub fn run() {
             commands::save_folder_filter_paths,
             commands::get_folder_filter_paths,
             commands::validate_app_name,
-            // 日志
+            // logs
             commands::query_logs,
             commands::get_logs_by_size,
             commands::clear_all_logs,
             commands::get_extended_logs,
             commands::get_completed_items,
-            // 系统
+            // system
             commands::get_all_system_table,
             commands::update_system_table,
             commands::get_app_log_dir,
@@ -211,7 +290,7 @@ pub fn run() {
             commands::get_autostart_state,
             commands::is_webview_debug,
             commands::get_traffic_query,
-            // NAS 连接
+            // nas connect
             commands::connect_nas,
             commands::check_trim_address,
             commands::query_nas_os_edition,
@@ -257,7 +336,7 @@ pub fn run() {
             commands::mdns_stop_browse,
             commands::js_log,
             commands::connect_nas_by_auth,
-            // 局域网发现
+            // mdns
             commands::mdns_discover_devices,
         ])
         .build(tauri::generate_context!())
@@ -275,25 +354,34 @@ pub fn run() {
         });
 }
 
-/// 国产化系统 Wayland 会话的兼容默认值（用户显式设置的环境变量优先）：
+/// 国产化系统的渲染兼容默认值（用户显式设置的环境变量优先）：
 ///
-/// 1. `WEBKIT_DISABLE_COMPOSITING_MODE=1`：Mesa 20 + WebKitGTK 2.38 在 Wayland 下
-///    常建不出 EGL 上下文（日志 `Cannot create EGL context: invalid display`），
-///    窗口内容全白；退回 CPU 绘制即可。本应用是轻量设置界面，性能无感。
+/// 1. `WEBKIT_DISABLE_COMPOSITING_MODE=1`（**始终**设置）：
+///    - Wayland：Mesa 20 + WebKitGTK 2.38 常建不出 EGL 上下文
+///      （日志 `Cannot create EGL context: invalid display`），窗口全白；
+///    - X11 + 国产显卡：X 服务器没有 GLX fbConfig（Xorg 日志只有
+///      `AIGLX: Indirect GLX is not supported`），WebKit 的 Web 进程建
+///      GL 表面时被 X 服务器回 BadValue，GTK 直接 abort，窗口全白
+///      （实测 麒麟 V10 SP1 + Innosilicon Fantasy II-M / innogpu 驱动）。
+///    这个变量是**进程级**的（libwebkit2gtk 在创建 Web 进程前读取），
+///    所以必须在这里设置——逐窗口的 `HardwareAccelerationPolicy::Never`
+///    只能在 webview 创建后生效，来不及阻止主窗口的 Web 进程启动。
+///    退回 CPU 绘制对本应用的轻量界面无感。
 /// 2. `GDK_BACKEND=x11`：麒麟 V10 SP1 的 kwin_wayland 不实现 xdg-decoration，
 ///    会忽略 Tauri 的 `decorations:false` 另画一条系统标题栏，与前端自绘标题栏叠加
 ///    成“双标题栏”。存在 Xwayland（DISPLAY 可用）时改走 X11 后端，
 ///    X11 下 `decorations:false` 通过 _MOTIF_WM_HINTS 生效（134 实测）。
 #[cfg(target_os = "linux")]
 fn apply_render_env_defaults() {
-    if std::env::var_os("WAYLAND_DISPLAY").is_none() {
-        return;
-    }
     if std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none() {
         std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
     }
-    // 没有 DISPLAY 说明 Xwayland 不可用，只能留在 Wayland。
-    if std::env::var_os("GDK_BACKEND").is_none() && std::env::var_os("DISPLAY").is_some() {
+    // 只在 Wayland 会话里改 GDK 后端；纯 X11 会话本来就无需处理。
+    if std::env::var_os("WAYLAND_DISPLAY").is_some()
+        && std::env::var_os("GDK_BACKEND").is_none()
+        && std::env::var_os("DISPLAY").is_some()
+    {
+        // 没有 DISPLAY 说明 Xwayland 不可用，只能留在 Wayland。
         std::env::set_var("GDK_BACKEND", "x11");
     }
 }
@@ -330,7 +418,14 @@ fn setup_tray(app: &tauri::AppHandle) -> Result<(), tauri::Error> {
                     }
                 }
                 "quit" => {
-                    handle.exit(0);
+                    // 托盘事件是同步回调，卸载挂载点需要 await，所以丢到异步任务里。
+                    // 不能直接用 handle.exit(0)：它不触发 RunEvent::Exit，
+                    // 按需挂载会变成死挂载。
+                    let h = handle.clone();
+                    tauri::async_runtime::spawn(async move {
+                        crate::stop_all_tasks(&h).await;
+                        crate::exit_now(0);
+                    });
                 }
                 _ => {}
             },
@@ -354,6 +449,37 @@ fn setup_linux_tls_policy() {
         );
     } else {
         eprintln!("[tls] warning: default WebContext unavailable, TLS policy unchanged");
+    }
+}
+
+/// 每个 webview 单独应用一遍的 WebKit 兼容设置（自签证书 + 关闭硬件加速）。
+///
+/// 为什么必须逐个窗口设置：Tauri v1 给每个窗口建了独立的 WebContext，
+/// 全局 `WebContext::default()` 上的策略覆盖不到后来的 OAuth 窗口。
+///
+/// 为什么要关硬件加速：国产显卡（实测 麒麟 V10 + Innosilicon Fantasy II-M，
+/// X 驱动 innogpu）的 X 服务器不提供任何 GLX fbConfig（Xorg 日志仅有
+/// `AIGLX: Indirect GLX is not supported`）。WebKit 建 WebGL 上下文时调
+/// `glXCreatePbuffer`，X 服务器回 BadValue，GTK 的 X 错误处理直接 abort
+/// 掉 Web 进程——
+///   · 主窗口：整窗全白；
+///   · 登录授权窗（NAS 登录页带 WebGL 动效）：卡在“加载中”，随后窗口空白。
+/// WebKit 2.38 只有关合成的 `WEBKIT_DISABLE_COMPOSITING_MODE`，没有关 WebGL
+/// 的环境变量，所以只能在设置里关。本应用的界面和 NAS 登录页都不需要 WebGL。
+#[cfg(target_os = "linux")]
+pub(crate) fn apply_webkit_compat(webview: &webkit2gtk::WebView) {
+    use webkit2gtk::{
+        HardwareAccelerationPolicy, SettingsExt as _, TLSErrorsPolicy, WebContextExt as _,
+        WebViewExt as _,
+    };
+    if let Some(ctx) = webview.web_context() {
+        #[allow(deprecated)]
+        ctx.set_tls_errors_policy(TLSErrorsPolicy::Ignore);
+    }
+    if let Some(settings) = webview.settings() {
+        settings.set_enable_webgl(false);
+        settings.set_enable_accelerated_2d_canvas(false);
+        settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
     }
 }
 
@@ -384,7 +510,7 @@ fn run_selftest(app: &tauri::App, url: &str) -> Result<(), Box<dyn std::error::E
         .inner_size(400.0, 300.0)
         .build()?;
 
-    // 与 OAuth 窗口一致：在该窗口自身 WebContext 上放开 TLS（NAS 自签证书）
+    // 与 OAuth 窗口一致：自签证书豁免 + 关闭硬件加速（国产显卡 GLX 不可用）
     #[cfg(target_os = "linux")]
     {
         use std::sync::atomic::{AtomicU32, Ordering};
@@ -393,10 +519,7 @@ fn run_selftest(app: &tauri::App, url: &str) -> Result<(), Box<dyn std::error::E
         let retries = Arc::new(AtomicU32::new(0));
         let _ = win.with_webview(move |platform| {
             let webview = platform.inner();
-            if let Some(ctx) = webview.web_context() {
-                #[allow(deprecated)]
-                ctx.set_tls_errors_policy(TLSErrorsPolicy::Ignore);
-            }
+            apply_webkit_compat(&webview);
             webview.connect_load_changed(move |_wv, event| {
                 if event == LoadEvent::Finished {
                     println!(
@@ -704,6 +827,262 @@ pub async fn selftest_ondemand(addr: &str, user: &str, pass: &str) -> i32 {
     run_ondemand_scenario(nas).await
 }
 
+/// 全链路自检：创建 → 删除 → 重建（真实 NAS、真实 FUSE、真实数据库函数）。
+///
+/// 为什么需要它：本变体（Tauri v1）没有 `tauri::test` 的 mock runtime，
+/// `ipc_tests` 无法编译，界面之外就只剩手工点击可以验证。这个模式把
+/// `service::tasks::add_task/delete_task` + `TaskManager::start_task/stop_task`
+/// 按 `commands::add_task` 的顺序串起来（也就是界面点“创建/删除”时走的同一批函数），
+/// 让脚本能在装机后自动回归这三条历史缺陷：
+///   ① 创建按需任务必须立即挂载（曾经只写库、不启动，界面一直显示“同步中”）；
+///   ② 删任务必须卸载，且**保留**归属标记；
+///   ③ 目录里留有文件时重建必须接管并移到 `.fnsync-leftover-*`，而不是
+///      “请新建空文件夹”（标记被清掉后无法认出自己的目录）。
+///
+/// 用真实数据库的**副本**跑，结束时不改动用户任务；临时挂载点与临时 NAS 目录
+/// 会清理掉。需要本机已保存过一次 NAS 登录（与 `--selftest-ondemand-saved` 一致）。
+pub async fn selftest_lifecycle() -> i32 {
+    use service::nas_account::get_all_nas_accounts;
+    use service::tasks::{self as task_svc, TaskCreate};
+
+    // 整个自检跑在隔离的数据目录里：按需缓存是**按 task id** 存放的
+    // （app_data_dir/ondemand/<id>），若复用真实目录，复制来的库会与真实
+    // 任务撞同一个 id，读到上一轮遗留的缓存内容。隔离后每次都是全新缓存。
+    // 注意：必须在任何 app_data_dir() 调用之前设置。
+    let ts = chrono::Utc::now().timestamp();
+    let work = std::path::PathBuf::from(format!("/tmp/fnsync-lifecycle-{ts}"));
+    let work_data = work.join("data");
+    let real_data = match platform::app_data_dir() {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("SELFTEST_LIFECYCLE_FAIL app data dir: {e}");
+            return 1;
+        }
+    };
+    let src_db = real_data.join("database.sqlite");
+    if let Err(e) = std::fs::create_dir_all(&work_data) {
+        eprintln!("SELFTEST_LIFECYCLE_FAIL mkdir work: {e}");
+        return 1;
+    }
+    let work_db = work_data.join("database.sqlite");
+    if let Err(e) = std::fs::copy(&src_db, &work_db) {
+        eprintln!("SELFTEST_LIFECYCLE_FAIL copy db: {e}");
+        return 1;
+    }
+    // device_id 一起带过去：会话恢复/上传可能用到。
+    let _ = std::fs::copy(
+        real_data.join("device_id"),
+        work_data.join("device_id"),
+    );
+    std::env::set_var("FN_SYNC_APP_DATA_DIR", &work_data);
+
+    let mnt = work.join("mnt");
+    let nas_dir = format!("vol2/1000/下载/fnsync-lc-{ts}");
+    let db = match service::database::open_db(&work_db).await {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("SELFTEST_LIFECYCLE_FAIL open db: {e}");
+            return 1;
+        }
+    };
+    if let Err(e) = service::database::migrate(&db).await {
+        eprintln!("SELFTEST_LIFECYCLE_FAIL migrate: {e}");
+        return 1;
+    }
+    let accounts = match get_all_nas_accounts(&db).await {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("SELFTEST_LIFECYCLE_FAIL list accounts: {e}");
+            return 1;
+        }
+    };
+    let Some(acc) = accounts.into_iter().next() else {
+        eprintln!("SELFTEST_LIFECYCLE_FAIL no saved NAS account; sign in once first");
+        return 1;
+    };
+    let manager = TaskManager::new();
+    let nas = match manager.account_client(&db, &acc).await {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("SELFTEST_LIFECYCLE_FAIL restore session: {e}");
+            return 1;
+        }
+    };
+
+    // 真实的远端种子文件，用来确认挂载后能看到 NAS 内容（而不是空挂载）。
+    let seed = format!("lifecycle-seed-{ts}");
+    let mut code = 1;
+    macro_rules! fail {
+        ($($arg:tt)*) => {{
+            eprintln!("SELFTEST_LIFECYCLE_FAIL {}", format!($($arg)*));
+            code = 1;
+        }};
+    }
+    loop {
+        println!("[1/6] 建 NAS 目录 {nas_dir} + 种子文件");
+        if let Err(e) = nas.mkdir(&nas_dir).await {
+            fail!("mkdir: {e}");
+            break;
+        }
+        if let Err(e) = nas
+            .upload(
+                &format!("{nas_dir}/seed.txt"),
+                seed.clone().into_bytes(),
+                None,
+            )
+            .await
+        {
+            fail!("seed upload: {e}");
+            break;
+        }
+
+        let create = |id_suffix: &str| TaskCreate {
+            name: format!("lifecycle-{id_suffix}-{ts}"),
+            address: acc.address.clone(),
+            conn_type: acc.conn_type.clone(),
+            uuid: String::new(),
+            identifier: format!("tieren.SyncFile-{}-{}", acc.username, acc.address),
+            mode: "bisynchronous".to_string(),
+            nas_path: nas_dir.clone(),
+            pc_path: mnt.to_string_lossy().to_string(),
+            status: 0,
+            nas_acc_id: acc.id,
+            is_init_sync: 0,
+            filter_rule: None,
+            open_cloud: 1,
+        };
+
+        println!("[2/6] ① 创建按需任务并启动（应挂载成功）");
+        let id = match task_svc::add_task(&db, &create("a")).await {
+            Ok(id) => id,
+            Err(e) => {
+                fail!("add_task: {e}");
+                break;
+            }
+        };
+        // commands::add_task 对 open_cloud=1 会立刻 start_task，这里照做。
+        if let Err(e) = manager.start_task(&db, id, &acc).await {
+            fail!("start_task: {e}");
+            break;
+        }
+        let mut mounted = false;
+        for _ in 0..80 {
+            if crate::tasks::ondemand::is_fuse_mount(&mnt) {
+                mounted = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+        if !mounted {
+            fail!("创建后未挂载（{}）", mnt.display());
+            break;
+        }
+        let read_back = std::fs::read_to_string(mnt.join("seed.txt")).unwrap_or_default();
+        if read_back.trim() != seed {
+            fail!("挂载点读不到 NAS 种子文件（读到 {:?}）", read_back);
+            break;
+        }
+        println!("      ① 创建即挂载 OK（读到 seed.txt）");
+
+        println!("[3/6] ② 删除任务（应卸载且保留归属标记）");
+        if let Err(e) = manager.stop_task(id).await {
+            fail!("stop_task: {e}");
+            break;
+        }
+        if crate::tasks::ondemand::is_fuse_mount(&mnt) {
+            fail!("删除前卸载失败，挂载仍在");
+            break;
+        }
+        if let Err(e) = task_svc::delete_task(&db, id).await {
+            fail!("delete_task: {e}");
+            break;
+        }
+        if crate::tasks::ondemand::ownership::lookup(&mnt).is_none() {
+            fail!("删除任务后归属标记被清掉（会导致重建被拒）");
+            break;
+        }
+        println!("      ② 删除后已卸载、标记保留 OK");
+
+        println!("[4/6] ③ 目录里留文件后重建（应接管并移到备份）");
+        if let Err(e) = std::fs::write(mnt.join("遗留.txt"), b"leftover-data\n") {
+            fail!("写遗留文件: {e}");
+            break;
+        }
+        let id2 = match task_svc::add_task(&db, &create("b")).await {
+            Ok(id) => id,
+            Err(e) => {
+                fail!("重建 add_task: {e}");
+                break;
+            }
+        };
+        if let Err(e) = manager.start_task(&db, id2, &acc).await {
+            fail!("重建 start_task: {e}");
+            break;
+        }
+        let mut mounted = false;
+        for _ in 0..80 {
+            if crate::tasks::ondemand::is_fuse_mount(&mnt) {
+                mounted = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+        if !mounted {
+            fail!("重建后未挂载");
+            break;
+        }
+        // 备份目录名是「挂载点.fnsync-leftover-<时间戳>」，位于挂载点的父目录。
+        let parent = mnt.parent().unwrap_or(std::path::Path::new("/tmp"));
+        let backup = std::fs::read_dir(parent).ok().and_then(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .find(|p| {
+                    p.to_string_lossy()
+                        .contains(".fnsync-leftover-")
+                })
+        });
+        let Some(backup) = backup else {
+            fail!("重建后没生成 .fnsync-leftover-* 备份");
+            break;
+        };
+        let moved = std::fs::read_to_string(backup.join("遗留.txt")).unwrap_or_default();
+        if moved.trim() != "leftover-data" {
+            fail!("备份目录里遗留文件内容不对（{:?}）", moved);
+            break;
+        }
+        println!(
+            "      ③ 重建接管遗留文件 OK（备份 {}）",
+            backup.file_name().unwrap_or_default().to_string_lossy()
+        );
+
+        println!("[5/6] ④ 收尾卸载");
+        manager.stop_all().await;
+        let _ = manager.stop_task(id2).await;
+        let _ = task_svc::delete_task(&db, id2).await;
+        code = 0;
+        break;
+    }
+
+    // 收尾：清掉远端测试目录与本地临时目录（备份也在临时目录里）。
+    // 顺序很关键：unregister 会打开隔离数据目录里的归属注册表（会重新建目录），
+    // 必须在删目录之前调用，否则 /tmp 下会留下一个空的 fnsync-lifecycle-*。
+    let _ = nas.remove(vec![nas_dir.clone()]).await;
+    manager.stop_all().await;
+    let _ = crate::tasks::ondemand::ownership::unregister(&mnt);
+    // 挂载线程退出时可能还会碰一次归属注册表，删目录重试几次更稳。
+    for _ in 0..5 {
+        if std::fs::remove_dir_all(&work).is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+
+    if code == 0 {
+        println!("SELFTEST_LIFECYCLE_OK 创建/删除/重建全链路通过");
+    }
+    code
+}
+
 /// 诊断：用本地已保存的 NAS 会话（OAuth 凭据 / longToken）验证按需同步，
 /// 不需要用户密码。用于安装后验证。
 pub async fn selftest_ondemand_saved() -> i32 {
@@ -824,6 +1203,7 @@ pub async fn selftest_ondemand_reconnect() -> i32 {
     let cfg = OnDemandConfig {
         task_id: 0,
         task_name: format!("selftest-rc-{ts}"),
+        identifier: format!("selftest-rc-{ts}"),
         mountpoint: mount_dir.clone(),
         nas_root: nas_dir.clone(),
         cache_root,
@@ -934,6 +1314,7 @@ async fn run_ondemand_scenario(nas: std::sync::Arc<connect::nas_client::NasClien
     let cfg = OnDemandConfig {
         task_id: 0,
         task_name: format!("selftest-od-{ts}"),
+        identifier: format!("selftest-od-{ts}"),
         mountpoint: mount_dir.clone(),
         nas_root: nas_dir.clone(),
         cache_root,
@@ -1024,3 +1405,49 @@ async fn run_ondemand_scenario(nas: std::sync::Arc<connect::nas_client::NasClien
 // 暂不编译。文件保留原测试逻辑，待 v1 下找到等价 IPC 直测方案后恢复。
 // #[cfg(test)]
 // mod ipc_tests;
+
+#[cfg(all(test, target_os = "linux"))]
+mod render_env_tests {
+    use super::apply_render_env_defaults;
+
+    /// 回归：纯 X11 会话（无 WAYLAND_DISPLAY）也必须关掉 WebKit 合成。
+    ///
+    /// 麒麟 V10 SP1 + Innosilicon Fantasy II-M 的 X 服务器没有 GLX fbConfig，
+    /// WebKit 的 Web 进程建 GL 表面时被回 BadValue 并 abort，窗口全白。
+    /// 早期实现只在 Wayland 会话里设这个变量，正是因此漏掉了这批 X11 机器。
+    /// 环境变量是全局的，本模块只有这一个测试，避免并发互相干扰。
+    #[test]
+    fn compositing_disabled_even_on_plain_x11() {
+        let saved = std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE");
+        std::env::remove_var("WEBKIT_DISABLE_COMPOSITING_MODE");
+
+        // 纯 X11：有 DISPLAY、无 WAYLAND_DISPLAY。
+        let saved_wl = std::env::var_os("WAYLAND_DISPLAY");
+        std::env::remove_var("WAYLAND_DISPLAY");
+        let saved_disp = std::env::var_os("DISPLAY");
+        std::env::set_var("DISPLAY", ":0");
+
+        apply_render_env_defaults();
+        let got = std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE");
+
+        // 还原，避免影响同进程其他测试。
+        match saved {
+            Some(v) => std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", v),
+            None => std::env::remove_var("WEBKIT_DISABLE_COMPOSITING_MODE"),
+        }
+        match saved_wl {
+            Some(v) => std::env::set_var("WAYLAND_DISPLAY", v),
+            None => std::env::remove_var("WAYLAND_DISPLAY"),
+        }
+        match saved_disp {
+            Some(v) => std::env::set_var("DISPLAY", v),
+            None => std::env::remove_var("DISPLAY"),
+        }
+
+        assert_eq!(
+            got.as_deref(),
+            Some(std::ffi::OsStr::new("1")),
+            "X11 会话下也必须设置 WEBKIT_DISABLE_COMPOSITING_MODE=1"
+        );
+    }
+}

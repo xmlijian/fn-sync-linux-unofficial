@@ -17,12 +17,12 @@
 |---|---|---|
 | `fn-sync-client_0.2.3-20261202_amd64.deb` | 通用版 | Ubuntu 22.04+ / Debian 12+（amd64，glibc ≥ 2.34） |
 | `fn-sync-client_0.2.3-20261202_arm64.deb` | 通用版 | Ubuntu 22.04+ / Debian 12+（aarch64，glibc ≥ 2.34） |
-| `fn-sync-client-0.2.3-20261202-x86_64.AppImage` | 通用版 | 便携版（x86_64） |
-| `fn-sync-client-0.2.3-20261202-aarch64.AppImage` | 通用版 | 便携版（aarch64） |
+| `fn-sync-client-0.2.3-20261202-amd64.AppImage` | 通用版 | 便携版（x86_64） |
+| `fn-sync-client-0.2.3-20261202-arm64.AppImage` | 通用版 | 便携版（aarch64） |
 | `xinchuang_fn-sync-client_0.2.3-20261202_amd64.deb` | 信创版 | 麒麟 V10 / UOS（x86_64） |
 | `xinchuang_fn-sync-client_0.2.3-20261202_arm64.deb` | 信创版 | 麒麟 V10 / UOS（aarch64） |
-| `xinchuang_fn-sync-client-0.2.3-20261202-x86_64.AppImage` | 信创版 | 便携版（x86_64） |
-| `xinchuang_fn-sync-client-0.2.3-20261202-aarch64.AppImage` | 信创版 | 便携版（aarch64） |
+| `xinchuang_fn-sync-client-0.2.3-20261202-amd64.AppImage` | 信创版 | 便携版（x86_64） |
+| `xinchuang_fn-sync-client-0.2.3-20261202-arm64.AppImage` | 信创版 | 便携版（aarch64） |
 | `SHA256SUMS.txt` | 全部 | 校验文件 |
 
 下次发布时，把上表中的 `0.2.3` 换成新的上游版本号、`20261202` 换成实际构建日期即可。
